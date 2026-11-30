@@ -1,15 +1,30 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import { 
-  Flame, Heart, X, MessageSquare, User, LogOut, Sparkles, Send, 
-  ArrowLeft, Loader2, Mic, Square, Plus, Trash2, 
+import {
+  Heart, X, MessageSquare, User, LogOut, Sparkles, Send,
+  ArrowLeft, Loader2, Mic, Square, Plus, Trash2,
   ChevronLeft, ChevronRight, Star, ShieldCheck, SlidersHorizontal, Bell, RotateCcw, BellOff, Image as ImageIcon, RefreshCw,
-  Flag, ShieldAlert
+  Flag, ShieldAlert, BadgeCheck, Mail, KeyRound, ArrowRight
 } from 'lucide-react';
+import PeanutLogo, { PeanutIcon } from './PeanutLogo';
 
 const SUPABASE_URL = 'https://wvqdueookxtkposaeuuu.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_pEF2JfLNNVNSqP2EkWfLQA_07HIg3xu';
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// Client พิเศษสำหรับการยืนยัน OTP อีเมล @ku.th โดยไม่ทับ Session ผู้ใช้เดิม
+const verifyAuthClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: {
+    persistSession: false,
+    autoRefreshToken: false,
+    detectSessionInUrl: false,
+    storage: {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {}
+    }
+  }
+});
 
 const ONESIGNAL_APP_ID = 'b0557601-dffe-4e26-8e78-b0695de8b150';
 
@@ -54,6 +69,15 @@ export default function PeanutsMain({
   const [matchedUser, setMatchedUser] = useState<any>(null);
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
+  const [verifiedFilter, setVerifiedFilter] = useState(false);
+
+  // Verify KU Identity Modal States
+  const [showVerifyModal, setShowVerifyModal] = useState(false);
+  const [verifyEmail, setVerifyEmail] = useState('');
+  const [verifyOtp, setVerifyOtp] = useState('');
+  const [verifyStep, setVerifyStep] = useState<'email' | 'otp'>('email');
+  const [verifyLoading, setVerifyLoading] = useState(false);
+  const [verifyToast, setVerifyToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
 
   // Profile Form States
   const [displayName, setDisplayName] = useState('');
@@ -235,6 +259,101 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
       osc.start();
       osc.stop(ctx.currentTime + 0.3);
     } catch (e) {}
+  };
+
+  // Verified Badge Component
+  const VerifiedBadge = ({ size = 'sm' }: { size?: 'sm' | 'md' }) => (
+    <span className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 font-bold ${size === 'md' ? 'text-[11px]' : 'text-[9px]'}`}>
+      <BadgeCheck className={size === 'md' ? 'w-3.5 h-3.5' : 'w-3 h-3'} /> KU Verified
+    </span>
+  );
+
+  // ===== ระบบยืนยันตัวตน @ku.th ภายหลัง =====
+  const showVerifyToastMsg = (msg: string, type: 'success' | 'error' = 'success') => {
+    setVerifyToast({ msg, type });
+    setTimeout(() => setVerifyToast(null), 3500);
+  };
+
+  const handleVerifyKuEmail = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const trimmedEmail = verifyEmail.trim().toLowerCase();
+    if (!trimmedEmail.endsWith('@ku.th')) {
+      showVerifyToastMsg('⚠️ กรุณาใช้อีเมลที่ลงท้ายด้วย @ku.th เท่านั้น', 'error');
+      return;
+    }
+
+    // ตรวจสอบว่า ku_email นี้ถูกใช้ยืนยันกับบัญชีอื่นแล้วหรือยัง
+    const { data: existing } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('ku_email', trimmedEmail);
+
+    if (existing && existing.length > 0 && existing.some((p) => p.id !== session.user.id)) {
+      showVerifyToastMsg('❌ อีเมล @ku.th นี้ถูกใช้ยืนยันกับบัญชีอื่นไปแล้ว', 'error');
+      return;
+    }
+
+    setVerifyLoading(true);
+    const { error } = await verifyAuthClient.auth.signInWithOtp({
+      email: trimmedEmail,
+      options: { shouldCreateUser: true }
+    });
+    setVerifyLoading(false);
+
+    if (error) {
+      showVerifyToastMsg('❌ ส่ง OTP ไม่สำเร็จ: ' + error.message, 'error');
+    } else {
+      showVerifyToastMsg('✉️ ส่งรหัส OTP ไปที่ ' + trimmedEmail + ' เรียบร้อยแล้ว!', 'success');
+      setVerifyStep('otp');
+    }
+  };
+
+  const handleConfirmVerifyOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setVerifyLoading(true);
+    const trimmedEmail = verifyEmail.trim().toLowerCase();
+
+    const { error } = await verifyAuthClient.auth.verifyOtp({
+      email: trimmedEmail,
+      token: verifyOtp.trim(),
+      type: 'email'
+    });
+
+    if (error) {
+      setVerifyLoading(false);
+      showVerifyToastMsg('❌ รหัส OTP ไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง', 'error');
+      return;
+    }
+
+    // OTP ถูกต้อง — อัปเดตตาราง profiles ของบัญชีปัจจุบัน
+    const { error: updateError } = await supabase
+      .from('profiles')
+      .update({
+        is_verified: true,
+        ku_email: trimmedEmail
+      })
+      .eq('id', session.user.id);
+
+    setVerifyLoading(false);
+
+    if (updateError) {
+      showVerifyToastMsg('❌ อัปเดตสถานะไม่สำเร็จ: ' + updateError.message, 'error');
+      return;
+    }
+
+    showVerifyToastMsg('🎉 ยืนยันตัวตนนิสิต มก. สำเร็จเรียบร้อย!', 'success');
+    setMyProfile((prev: any) => ({
+      ...prev,
+      is_verified: true,
+      ku_email: trimmedEmail
+    }));
+
+    setTimeout(() => {
+      setShowVerifyModal(false);
+      setVerifyStep('email');
+      setVerifyEmail('');
+      setVerifyOtp('');
+    }, 1500);
   };
 
   const getProfilePhotos = (profile: any) => {
@@ -475,8 +594,45 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
       .eq('id', session.user.id)
       .single();
 
+    const userEmail = session.user.email?.trim().toLowerCase() || '';
+    const isKuAccount = userEmail.endsWith('@ku.th');
+
     if (data) {
-      setMyProfile(data);
+      // ตรวจสอบความถูกต้องของสถานะ is_verified:
+      // - ถ้าสมัครด้วย @ku.th -> is_verified = true
+      // - ถ้าสมัครด้วยอีเมลทั่วไป -> ต้องมี ku_email ที่ลงท้ายด้วย @ku.th และ is_verified เป็น true
+      const hasVerifiedKu = Boolean(
+        data.ku_email &&
+        data.ku_email.trim().toLowerCase().endsWith('@ku.th') &&
+        data.is_verified === true
+      );
+      const isVerified = isKuAccount || hasVerifiedKu;
+      const finalKuEmail = isKuAccount ? (data.ku_email || userEmail) : (hasVerifiedKu ? data.ku_email : null);
+
+      const hasPhotos =
+        (Array.isArray(data.photos) && data.photos.some((p: string) => p && p.trim() !== '')) ||
+        Boolean(data.avatar_url && data.avatar_url.trim() !== '');
+      const isCompleted =
+        data.is_profile_completed !== undefined && data.is_profile_completed !== null
+          ? Boolean(data.is_profile_completed)
+          : hasPhotos;
+
+      const profileObj = {
+        ...data,
+        is_verified: isVerified,
+        ku_email: finalKuEmail,
+        is_profile_completed: isCompleted
+      };
+
+      // ซิงก์สถานะกลับไปยัง Database ทันทีหากค่าใน DB ไม่ตรงกับความจริง
+      if (data.is_verified !== isVerified || (isKuAccount && data.ku_email !== finalKuEmail)) {
+        await supabase
+          .from('profiles')
+          .update({ is_verified: isVerified, ku_email: finalKuEmail })
+          .eq('id', session.user.id);
+      }
+
+      setMyProfile(profileObj);
       setDisplayName(data.display_name || '');
       setAge(data.age || '20');
       setFaculty(data.faculty || 'ไม่ระบุ');
@@ -484,7 +640,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
       setGender(data.gender || 'หญิง');
       setInterestedIn(data.interested_in || 'all');
       setBio(data.bio || '');
-      
+
       let loadedPhotos = ['', '', ''];
       if (Array.isArray(data.photos) && data.photos.length > 0) {
         loadedPhotos = [data.photos[0] || '', data.photos[1] || '', data.photos[2] || ''];
@@ -492,6 +648,12 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
         loadedPhotos[0] = data.avatar_url;
       }
       setPhotos(loadedPhotos);
+
+      // ถ้ายังไม่เคยบันทึกโปรไฟล์ ให้สลับมาที่แท็บโปรไฟล์ก่อน
+      if (!isCompleted) {
+        setTab('profile');
+      }
+
       fetchDiscoverProfiles(data.interested_in || 'all');
     } else {
       const defaultProfile = {
@@ -503,17 +665,26 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
         gender: 'หญิง',
         interested_in: 'all',
         bio: '',
-        photos: []
+        photos: [],
+        is_verified: isKuAccount,
+        ku_email: isKuAccount ? userEmail : null,
+        is_profile_completed: false
       };
-      await supabase.from('profiles').insert(defaultProfile);
+      const { error: insertErr } = await supabase.from('profiles').insert(defaultProfile);
+      if (insertErr && insertErr.message?.includes('is_profile_completed')) {
+        const { is_profile_completed, ...fallbackProfile } = defaultProfile;
+        await supabase.from('profiles').insert(fallbackProfile);
+      }
       setMyProfile(defaultProfile);
+      setTab('profile');
       fetchDiscoverProfiles('all');
     }
   };
 
-  const fetchDiscoverProfiles = async (targetGender: string, overrideBlocked?: string[]) => {
+  const fetchDiscoverProfiles = async (targetGender: string, overrideBlocked?: string[], onlyVerified?: boolean) => {
     setIsRefreshingDiscover(true);
     const currentBlocked = overrideBlocked || blockedUserIds;
+    const useVerifiedFilter = onlyVerified !== undefined ? onlyVerified : verifiedFilter;
 
     const { data: myLikes } = await supabase
       .from('likes')
@@ -528,15 +699,49 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     let query = supabase
       .from('profiles')
       .select('*')
+      .eq('is_profile_completed', true)
       .not('id', 'in', `(${excludeIds.join(',')})`);
 
     if (targetGender && targetGender !== 'all') {
       query = query.eq('gender', targetGender);
     }
 
-    const { data } = await query;
-    if (data) {
-      const shuffled = [...data];
+    if (useVerifiedFilter) {
+      query = query.eq('is_verified', true);
+    }
+
+    const { data, error } = await query;
+
+    let resultData = data;
+    if (error) {
+      // Fallback กรณีที่ยังไม่ได้เพิ่มคอลัมน์ is_profile_completed ใน Database
+      let fallbackQuery = supabase
+        .from('profiles')
+        .select('*')
+        .not('id', 'in', `(${excludeIds.join(',')})`);
+
+      if (targetGender && targetGender !== 'all') {
+        fallbackQuery = fallbackQuery.eq('gender', targetGender);
+      }
+
+      if (useVerifiedFilter) {
+        fallbackQuery = fallbackQuery.eq('is_verified', true);
+      }
+
+      const { data: fallbackData } = await fallbackQuery;
+      resultData = fallbackData;
+    }
+
+    if (resultData) {
+      // กรองซ้ำอีกชั้น: ต้องมีรูปภาพอย่างน้อย 1 รูป และ (ถ้ามีฟิลด์) is_profile_completed ต้องเป็น true
+      const validProfiles = resultData.filter((p) => {
+        if (p.is_profile_completed !== undefined && p.is_profile_completed !== null) {
+          if (!p.is_profile_completed) return false;
+        }
+        return getProfilePhotos(p).length > 0;
+      });
+
+      const shuffled = [...validProfiles];
       for (let i = shuffled.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
@@ -953,21 +1158,31 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
       interested_in: interestedIn,
       bio,
       photos: validPhotos,
-      avatar_url: validPhotos[0] || ''
+      avatar_url: validPhotos[0] || '',
+      is_profile_completed: true
     };
 
-    const { error } = await supabase
+    let { error } = await supabase
       .from('profiles')
       .update(updatedData)
       .eq('id', session.user.id);
+
+    if (error && error.message?.includes('is_profile_completed')) {
+      const { is_profile_completed, ...fallbackData } = updatedData;
+      const res = await supabase
+        .from('profiles')
+        .update(fallbackData)
+        .eq('id', session.user.id);
+      error = res.error;
+    }
 
     setSaving(false);
 
     if (error) {
       alert('บันทึกไม่สำเร็จ: ' + error.message);
     } else {
-      alert('บันทึกการเปลี่ยนแปลงเรียบร้อย!');
-      setMyProfile({ ...myProfile, ...updatedData });
+      alert('บันทึกการเปลี่ยนแปลงเรียบร้อย! โปรไฟล์ของคุณพร้อมสำหรับการค้นหาแล้ว 🎉');
+      setMyProfile({ ...myProfile, ...updatedData, is_profile_completed: true });
       fetchDiscoverProfiles(interestedIn);
     }
   };
@@ -1028,7 +1243,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                       key={opt.id}
                       onClick={() => {
                         setInterestedIn(opt.id);
-                        fetchDiscoverProfiles(opt.id);
+                        fetchDiscoverProfiles(opt.id, undefined, verifiedFilter);
                         setShowFilterModal(false);
                       }}
                       className={`py-3 rounded-xl text-xs font-bold transition border ${
@@ -1040,6 +1255,43 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                       {opt.label}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* KU Verified Filter */}
+              <div className="pt-2 border-t border-slate-800/80">
+                <label className="text-xs text-slate-300 font-bold block mb-2">
+                  🎓 การยืนยันตัวตนนิสิต มก.
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => {
+                      setVerifiedFilter(false);
+                      fetchDiscoverProfiles(interestedIn, undefined, false);
+                      setShowFilterModal(false);
+                    }}
+                    className={`py-3 rounded-xl text-xs font-bold transition border ${
+                      !verifiedFilter
+                        ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    แสดงทั้งหมด
+                  </button>
+                  <button
+                    onClick={() => {
+                      setVerifiedFilter(true);
+                      fetchDiscoverProfiles(interestedIn, undefined, true);
+                      setShowFilterModal(false);
+                    }}
+                    className={`py-3 rounded-xl text-xs font-bold transition border flex items-center justify-center gap-1 ${
+                      verifiedFilter
+                        ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <BadgeCheck className="w-4 h-4 text-emerald-400" /> เฉพาะนิสิตที่ยืนยัน (@ku.th)
+                  </button>
                 </div>
               </div>
 
@@ -1076,6 +1328,118 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
           </div>
         )}
 
+        {/* --- VERIFY KU IDENTITY MODAL --- */}
+        {showVerifyModal && (
+          <div className="absolute inset-0 bg-slate-950/90 z-50 flex flex-col justify-end backdrop-blur-md animate-in slide-in-from-bottom duration-300">
+            <div className="bg-[#121721] border-t border-slate-800 rounded-t-3xl p-6 space-y-4 max-h-[85vh] overflow-y-auto">
+              <div className="flex justify-between items-center border-b border-slate-800 pb-3">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <BadgeCheck className="w-5 h-5 text-emerald-400" /> ยืนยันตัวตนนิสิต มก. (@ku.th)
+                </h3>
+                <button
+                  onClick={() => {
+                    setShowVerifyModal(false);
+                    setVerifyStep('email');
+                    setVerifyToast(null);
+                  }}
+                  className="p-1 text-slate-400 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {verifyToast && (
+                <div className={`p-3 rounded-xl text-xs text-center font-medium border transition-all ${
+                  verifyToast.type === 'error'
+                    ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                }`}>
+                  {verifyToast.msg}
+                </div>
+              )}
+
+              {verifyStep === 'email' ? (
+                <form onSubmit={handleVerifyKuEmail} className="space-y-3.5">
+                  <div className="space-y-1.5">
+                    <label className="text-xs text-slate-400 font-medium block">
+                      กรอกอีเมลนิสิต มก. ของคุณ (@ku.th)
+                    </label>
+                    <div className="relative">
+                      <Mail className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-500" />
+                      <input
+                        type="email"
+                        required
+                        placeholder="first.last@ku.th"
+                        value={verifyEmail}
+                        onChange={(e) => setVerifyEmail(e.target.value)}
+                        className="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={verifyLoading}
+                    className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs rounded-xl hover:opacity-90 active:scale-95 transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/15 disabled:opacity-50"
+                  >
+                    <span>{verifyLoading ? 'กำลังส่งรหัส...' : 'ส่งรหัส OTP เข้าอีเมล @ku.th'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+
+                  <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 text-[11px] text-slate-400 flex items-start gap-2">
+                    <Mail className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <p className="leading-relaxed">
+                      ระบบจะส่งรหัส OTP ไปที่กล่องข้อความอีเมล @ku.th ของคุณ หากไม่พบกรุณาตรวจสอบในโฟลเดอร์ <span className="text-amber-300 font-medium">Junk / Spam</span>
+                    </p>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={handleConfirmVerifyOtp} className="space-y-3.5">
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between items-center">
+                      <label className="text-xs text-slate-400 font-medium">
+                        กรอกรหัส OTP 8 หลัก
+                      </label>
+                      <span className="text-[10px] text-emerald-400 font-mono truncate max-w-[180px]">
+                        {verifyEmail}
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <KeyRound className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-500" />
+                      <input
+                        type="text"
+                        required
+                        maxLength={8}
+                        placeholder="12345678"
+                        value={verifyOtp}
+                        onChange={(e) => setVerifyOtp(e.target.value)}
+                        className="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-800 rounded-xl text-white text-center font-mono tracking-[0.3em] text-base focus:outline-none focus:border-emerald-500 transition"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={verifyLoading}
+                    className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs rounded-xl hover:opacity-90 active:scale-95 transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/15 disabled:opacity-50"
+                  >
+                    <span>{verifyLoading ? 'กำลังตรวจสอบ...' : 'ยืนยันรหัส OTP'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setVerifyStep('email')}
+                    className="w-full text-center text-xs text-slate-400 hover:text-white transition py-1"
+                  >
+                    ย้อนกลับไปเปลี่ยนอีเมล
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* --- MATCH MODAL --- */}
         {matchedUser && (
           <div className="absolute inset-0 bg-slate-950/95 z-50 flex flex-col items-center justify-center p-6 text-center backdrop-blur-md">
@@ -1095,7 +1459,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
               <div className="w-20 h-20 rounded-2xl bg-slate-900 border-2 border-emerald-400 overflow-hidden shadow-xl">
                 <img src={myProfile?.avatar_url || photos[0]} alt="" className="w-full h-full object-cover" />
               </div>
-              <Flame className="w-7 h-7 text-amber-400 fill-amber-400 animate-pulse" />
+              <PeanutLogo size="sm" className="animate-pulse" />
               <div className="w-20 h-20 rounded-2xl bg-slate-900 border-2 border-rose-400 overflow-hidden shadow-xl">
                 <img src={matchedUser.avatar_url || (matchedUser.photos && matchedUser.photos[0])} alt="" className="w-full h-full object-cover" />
               </div>
@@ -1206,6 +1570,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
               <div className="p-5 space-y-3 flex-1 overflow-y-auto">
                 <h2 className="text-xl font-black text-white flex items-center gap-2">
                   <span>{selectedProfile.display_name}</span>
+                  {selectedProfile.is_verified && <VerifiedBadge size="md" />}
                   <span className="text-lg font-normal text-slate-300">{selectedProfile.age || 20}</span>
                 </h2>
 
@@ -1213,9 +1578,11 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                   <span className="px-3 py-1 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-full flex items-center gap-1 font-medium">
                     🎓 {selectedProfile.faculty || 'ไม่ระบุ'} {selectedProfile.year || 'ชั้นปีที่ 1'} ({selectedProfile.gender || 'ไม่ระบุ'})
                   </span>
-                  <span className="px-2.5 py-1 rounded-full bg-slate-900 border border-emerald-500/40 text-emerald-400 text-[10px] font-medium flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" /> ยืนยันนิสิต @ku.th
-                  </span>
+                  {selectedProfile.is_verified && (
+                    <span className="px-2.5 py-1 rounded-full bg-slate-900 border border-emerald-500/40 text-emerald-400 text-[10px] font-medium flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" /> ยืนยันนิสิต @ku.th
+                    </span>
+                  )}
                 </div>
 
                 <div className="pt-3 border-t border-slate-800/80">
@@ -1250,8 +1617,9 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                     />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-xs font-bold text-white flex items-center gap-1 truncate">
+                    <h3 className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
                       <span>{activeChat.display_name}</span>
+                      {activeChat.is_verified && <VerifiedBadge size="sm" />}
                     </h3>
                     <span className="text-[10px] text-amber-400 truncate block">{activeChat.faculty}</span>
                   </div>
@@ -1366,9 +1734,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                 <div className="p-3 sm:p-4 h-full flex flex-col justify-between min-h-0 overflow-hidden">
                   <div className="flex justify-between items-center py-1 px-1 shrink-0">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-amber-500 to-orange-500 flex items-center justify-center shadow-lg shadow-amber-500/20">
-                        <Flame className="w-5 h-5 text-slate-950 fill-slate-950" />
-                      </div>
+                      <PeanutLogo size="sm" />
                       <div>
                         <h1 className="text-sm font-black text-white leading-tight">
                           Peanuts KU KPS
@@ -1399,7 +1765,23 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                     </div>
                   </div>
 
-                  {profiles.length > 0 && currentIndex < profiles.length ? (
+                  {!myProfile?.is_profile_completed ? (
+                    <div className="flex-1 my-2 bg-[#121721] border border-slate-800/80 rounded-3xl flex flex-col items-center justify-center p-6 text-center space-y-3">
+                      <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 mx-auto shadow-lg shadow-amber-500/10">
+                        <User className="w-8 h-8" />
+                      </div>
+                      <h3 className="text-base font-bold text-white">ตั้งค่าโปรไฟล์เพื่อเริ่มปัดหาคู่</h3>
+                      <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
+                        คุณต้องอัปโหลดรูปภาพและกด <span className="text-emerald-400 font-semibold">"บันทึกการเปลี่ยนแปลง"</span> ก่อน โปรไฟล์ของคุณจึงจะแสดงในหน้าค้นหานี้
+                      </p>
+                      <button
+                        onClick={() => setTab('profile')}
+                        className="mt-2 px-5 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-emerald-500/20 active:scale-95 transition flex items-center gap-1.5"
+                      >
+                        <User className="w-4 h-4" /> ไปหน้าแก้ไขโปรไฟล์
+                      </button>
+                    </div>
+                  ) : profiles.length > 0 && currentIndex < profiles.length ? (
                     <div className="flex-1 my-2 bg-[#121721] border border-slate-800/80 rounded-[28px] overflow-hidden shadow-2xl flex flex-col relative min-h-0">
                       <div className={`flex-1 bg-slate-950 relative group min-h-0 transition-all duration-300 ease-out transform ${
                         swipeDirection === 'like' ? 'translate-x-[120%] rotate-12 opacity-0' :
@@ -1424,11 +1806,13 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                                 )}
                               </div>
 
-                              <div className="absolute top-3 left-3 z-10 pointer-events-none">
-                                <span className="px-2.5 py-1 rounded-full bg-slate-950/70 border border-emerald-500/40 text-emerald-400 text-[10px] font-medium flex items-center gap-1 backdrop-blur-md">
-                                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" /> ยืนยันนิสิต @ku.th
-                                </span>
-                              </div>
+                              {currentCard.is_verified && (
+                                <div className="absolute top-3 left-3 z-10 pointer-events-none">
+                                  <span className="px-2.5 py-1 rounded-full bg-slate-950/70 border border-emerald-500/40 text-emerald-400 text-[10px] font-medium flex items-center gap-1 backdrop-blur-md">
+                                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" /> ยืนยันนิสิต @ku.th
+                                  </span>
+                                </div>
+                              )}
 
                               {swipeDirection === 'like' && (
                                 <div className="absolute top-8 left-6 z-30 border-4 border-emerald-400 text-emerald-400 text-2xl font-black px-4 py-1 rounded-xl -rotate-12 uppercase tracking-wider backdrop-blur-sm bg-emerald-500/10 animate-in zoom-in-50 duration-150">
@@ -1474,6 +1858,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                         >
                           <h2 className="text-xl font-black text-white flex items-center gap-2 drop-shadow">
                             <span>{profiles[currentIndex].display_name}</span>
+                            {profiles[currentIndex].is_verified && <VerifiedBadge size="md" />}
                             <span className="text-lg font-normal text-slate-300">{profiles[currentIndex].age || 20}</span>
                           </h2>
 
@@ -1612,6 +1997,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                               <div className="flex justify-between items-center">
                                 <h3 className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
                                   <span>{m.display_name}</span>
+                                  {m.is_verified && <VerifiedBadge size="sm" />}
                                   {unreadCount > 0 && (
                                     <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
                                   )}
@@ -1656,10 +2042,54 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                     <h2 className="text-base font-bold text-white flex items-center gap-2">
                       <User className="w-5 h-5 text-emerald-400" /> โปรไฟล์ของฉัน
                     </h2>
-                    <span className="text-[10px] bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 px-2.5 py-1 rounded-full flex items-center gap-1 font-medium">
-                      <ShieldCheck className="w-3 h-3 text-emerald-400" /> นิสิตยืนยันตัวตนแล้ว
-                    </span>
+                    {myProfile?.is_verified ? (
+                      <span className="text-[10px] bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 px-2.5 py-1 rounded-full flex items-center gap-1 font-medium">
+                        <ShieldCheck className="w-3 h-3 text-emerald-400" /> นิสิตยืนยันตัวตนแล้ว
+                      </span>
+                    ) : (
+                      <span className="text-[10px] bg-slate-800/80 border border-slate-700 text-slate-400 px-2.5 py-1 rounded-full flex items-center gap-1 font-medium">
+                        ยังไม่ยืนยันตัวตนนิสิต มก.
+                      </span>
+                    )}
                   </div>
+
+                  {/* กล่องสำหรับยืนยันตัวตนนิสิต @ku.th (สำหรับคนที่สมัครด้วยอีเมลทั่วไป หรือยังไม่ verified) */}
+                  {!myProfile?.is_verified ? (
+                    <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-950/40 via-slate-900 to-teal-950/40 border border-emerald-500/30 space-y-2.5 shadow-lg">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
+                          <BadgeCheck className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h4 className="text-xs font-bold text-white">ยืนยันตัวตนนิสิต มก. (@ku.th)</h4>
+                          <p className="text-[10px] text-slate-400">รับป้าย Verified สีเขียว และแสดงในการ์ด/แชท</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVerifyStep('email');
+                          setVerifyEmail('');
+                          setVerifyOtp('');
+                          setVerifyToast(null);
+                          setShowVerifyModal(true);
+                        }}
+                        className="w-full py-2.5 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs rounded-xl hover:opacity-90 active:scale-95 transition flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/10"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>ยืนยันตัวตนด้วยอีเมล @ku.th ตอนนี้</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2">
+                        <BadgeCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span className="text-emerald-300 text-[11px] font-medium">
+                          ยืนยันตัวตนนิสิตเรียบร้อยแล้ว {myProfile?.ku_email ? `(${myProfile.ku_email})` : ''}
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="bg-[#121721] border border-slate-800 rounded-2xl p-4 space-y-3">
                     <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
@@ -1841,7 +2271,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
             {/* Bottom Nav */}
             <nav className="h-16 bg-[#0b0e14] border-t border-slate-900 grid grid-cols-3 items-center text-xs shrink-0">
               <button onClick={() => setTab('discover')} className={`flex flex-col items-center gap-1 ${tab === 'discover' ? 'text-emerald-400 font-bold' : 'text-slate-500'}`}>
-                <Flame className="w-5 h-5" />
+                <PeanutIcon monochrome className="w-5 h-5" />
                 <span className="text-[10px]">ค้นหา</span>
               </button>
               

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import { Mail, KeyRound, ArrowRight, ShieldCheck, Flame, ArrowLeft, Camera, AlertTriangle, Info } from 'lucide-react';
+import { Mail, KeyRound, ArrowRight, ShieldCheck, ArrowLeft, Camera, AlertTriangle, Info } from 'lucide-react';
+import PeanutLogo from './PeanutLogo';
 
 const SUPABASE_URL = 'https://wvqdueookxtkposaeuuu.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_pEF2JfLNNVNSqP2EkWfLQA_07HIg3xu';
@@ -18,13 +19,14 @@ export default function AuthOTP({ onBack }: { onBack?: () => void }) {
     setTimeout(() => setToast(null), 3500);
   };
 
-  // 1. ส่งรหัส OTP ไปที่อีเมลมหาลัย
+  // 1. ส่งรหัส OTP ไปที่อีเมล
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedEmail = email.trim().toLowerCase();
 
-    if (!trimmedEmail.endsWith('@ku.th')) {
-      showToast('⚠️ กรุณาใช้อีเมลมหาลัยที่ลงท้ายด้วย @ku.th เท่านั้น', 'error');
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(trimmedEmail)) {
+      showToast('⚠️ กรุณากรอกรูปแบบอีเมลให้ถูกต้อง', 'error');
       return;
     }
 
@@ -77,14 +79,13 @@ export default function AuthOTP({ onBack }: { onBack?: () => void }) {
           )}
 
           <div className="text-center pt-4 pb-2">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-amber-500 via-orange-500 to-emerald-500 flex items-center justify-center shadow-lg shadow-orange-500/20 mx-auto mb-3">
-              <Flame className="w-8 h-8 text-white fill-white" />
-            </div>
+            <PeanutLogo size="lg" className="mx-auto mb-3" />
             <h1 className="text-2xl font-black bg-gradient-to-r from-amber-400 via-orange-300 to-emerald-400 bg-clip-text text-transparent">
               Peanuts KU KPS
             </h1>
-            <p className="text-xs text-slate-400 mt-1 flex items-center justify-center gap-1 font-medium">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" /> ยืนยันตัวตนด้วยอีเมลนิสิต @ku.th
+            <p className="text-xs text-slate-300 mt-1.5 max-w-xs mx-auto text-center leading-relaxed font-medium">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 inline mr-1" />
+              สามารถใช้อีเมล <span className="text-emerald-400 font-bold">@ku.th</span> เพื่อรับป้าย Verified หรือใช้อีเมลทั่วไปสมัครได้
             </p>
           </div>
         </div>
@@ -122,14 +123,14 @@ export default function AuthOTP({ onBack }: { onBack?: () => void }) {
             <form onSubmit={handleSendOtp} className="space-y-3">
               <div className="space-y-1.5">
                 <label className="text-xs text-slate-400 font-medium block">
-                  กรอกอีเมลมหาลัย (@ku.th)
+                  กรอกอีเมลของคุณ (รองรับทั้ง @ku.th และอีเมลทั่วไป)
                 </label>
                 <div className="relative">
                   <Mail className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-500" />
                   <input
                     type="email"
                     required
-                    placeholder="example@ku.th"
+                    placeholder="example@ku.th หรือ example@gmail.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     className="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
@@ -150,7 +151,7 @@ export default function AuthOTP({ onBack }: { onBack?: () => void }) {
               <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 text-[11px] text-slate-400 flex items-start gap-2">
                 <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <p className="leading-relaxed">
-                  หากไม่พบรหัส OTP ในกล่องข้อความหลัก กรุณาตรวจสอบใน <span className="text-amber-300 font-medium">โฟลเดอร์ขยะ (Junk / Spam)</span> ของอีเมลมหาลัย
+                  หากไม่พบรหัส OTP ในกล่องข้อความหลัก กรุณาตรวจสอบใน <span className="text-amber-300 font-medium">โฟลเดอร์ขยะ (Junk / Spam)</span> ของอีเมลที่คุณกรอก
                 </p>
               </div>
             </form>
@@ -209,7 +210,7 @@ export default function AuthOTP({ onBack }: { onBack?: () => void }) {
 
         {/* Footer */}
         <div className="text-center text-[11px] text-slate-500 pb-2">
-          เฉพาะนิสิต ม.เกษตรศาสตร์ กำแพงแสน เท่านั้น
+          ยินดีต้อนรับทุกคน • ใช้อีเมล @ku.th เพื่อรับป้าย Verified นิสิต มก.
         </div>
 
       </div>

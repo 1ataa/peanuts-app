@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import { Send, ArrowLeft, Terminal, Mic, Square, Loader2 } from 'lucide-react';
+import { Send, ArrowLeft, Mic, Square, Loader2 } from 'lucide-react';
+import PeanutLogo from './PeanutLogo';
 
 const SUPABASE_URL = 'https://wvqdueookxtkposaeuuu.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_pEF2JfLNNVNSqP2EkWfLQA_07HIg3xu';
@@ -166,9 +167,7 @@ export default function PublicChat({ onBack }: { onBack: () => void }) {
             </button>
 
             <div className="text-center pt-10 pb-6">
-              <div className="w-14 h-14 rounded-2xl bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center mx-auto mb-3 shadow-lg shadow-amber-500/10">
-                <Terminal className="w-7 h-7" />
-              </div>
+              <PeanutLogo size="lg" className="mx-auto mb-3" />
               <h1 className="text-xl font-bold text-white">ห้องพูดคุยสาธารณะ & ข้อเสนอแนะ</h1>
               <p className="text-xs text-slate-400 mt-1">ตั้งชื่อเล่นเพื่อเข้าห้องคุยสดและส่งเสียงได้ทันที</p>
             </div>

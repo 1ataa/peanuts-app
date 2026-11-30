@@ -1,22 +1,21 @@
 import React from 'react';
 import { ShieldCheck, ArrowRight, MessageSquare, BookOpen, AlertTriangle, Lock } from 'lucide-react';
+import PeanutLogo from './PeanutLogo';
 
-export default function PeanutsLanding({ 
-  onAccept, 
-  onOpenPublicChat 
-}: { 
-  onAccept?: () => void; 
-  onOpenPublicChat?: () => void; 
+export default function PeanutsLanding({
+  onAccept,
+  onOpenPublicChat
+}: {
+  onAccept?: () => void;
+  onOpenPublicChat?: () => void;
 }) {
   return (
     <div className="flex justify-center items-center min-h-screen bg-slate-950 font-sans p-0 sm:p-4 text-slate-100 selection:bg-emerald-500 selection:text-slate-950">
       <div className="w-full max-w-md h-[100vh] sm:h-[880px] bg-[#0b0e14] sm:rounded-[36px] shadow-2xl flex flex-col justify-between overflow-hidden border border-slate-800/80 relative">
-        
+
         {/* HEADER AREA */}
         <div className="p-6 text-center space-y-3 shrink-0 pt-8">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-500 mx-auto flex items-center justify-center shadow-lg shadow-amber-500/20">
-            <span className="text-3xl">🔥</span>
-          </div>
+          <PeanutLogo size="lg" className="mx-auto" />
           <h1 className="text-2xl font-black text-white tracking-tight">
             Peanuts <span className="text-emerald-400">KU KPS</span>
           </h1>
@@ -44,7 +43,7 @@ export default function PeanutsLanding({
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-emerald-400 shrink-0">✓</span>
-                <span>สร้างสังคมออนไลน์ที่ปลอดภัยเฉพาะภายในมหาวิทยาลัย ยืนยันตัวตนด้วยอีเมล @ku.th</span>
+                <span>สร้างสังคมออนไลน์ที่ปลอดภัย ยืนยันตัวตนนิสิตด้วยอีเมล @ku.th พร้อมเปิดรับผู้ใช้ทั่วไป</span>
               </li>
             </ul>
           </div>
