@@ -12,12 +12,61 @@ serve(async (req) => {
   }
 
   try {
-    const { targetUserId, title, messageText } = await req.json();
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader) {
+      return new Response(JSON.stringify({ error: 'Missing Authorization header' }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 401,
+      });
+    }
 
-    const supabaseAdmin = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    );
+    const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
+    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
+    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+
+    // Verify caller JWT
+    const supabaseUser = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
+    const { data: { user }, error: userError } = await supabaseUser.auth.getUser();
+    if (userError || !user) {
+      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 401,
+      });
+    }
+
+    const { targetUserId, title, messageText } = await req.json();
+    if (!targetUserId || typeof targetUserId !== 'string' || !title || !messageText) {
+      return new Response(JSON.stringify({ error: 'Invalid payload' }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 400,
+      });
+    }
+
+    if (targetUserId === user.id) {
+      return new Response(JSON.stringify({ skipped: true }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200,
+      });
+    }
+
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+
+    // Prevent push spam if sender is blocked by target
+    const { data: blockRow } = await supabaseAdmin
+      .from('blocks')
+      .select('blocker_id')
+      .eq('blocker_id', targetUserId)
+      .eq('blocked_user_id', user.id)
+      .maybeSingle();
+
+    if (blockRow) {
+      return new Response(JSON.stringify({ skipped: true }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200,
+      });
+    }
 
     const { data: targetProfile } = await supabaseAdmin
       .from('profiles')
@@ -36,19 +85,19 @@ serve(async (req) => {
     const appId = Deno.env.get('ONESIGNAL_APP_ID') || '';
 
     // รองรับทั้ง Key รูปแบบใหม่ (os_v2_app_...) และรูปแบบเดิม
-    const authHeader = restKey.startsWith('os_v2_app_') ? `Key ${restKey}` : `Basic ${restKey}`;
+    const oneSignalAuth = restKey.startsWith('os_v2_app_') ? `Key ${restKey}` : `Basic ${restKey}`;
 
     const onesignalRes = await fetch('https://onesignal.com/api/v1/notifications', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
-        'Authorization': authHeader
+        'Authorization': oneSignalAuth
       },
       body: JSON.stringify({
         app_id: appId,
         include_subscription_ids: [targetProfile.onesignal_id],
-        headings: { en: title, th: title },
-        contents: { en: messageText, th: messageText }
+        headings: { en: String(title).slice(0, 80), th: String(title).slice(0, 80) },
+        contents: { en: String(messageText).slice(0, 200), th: String(messageText).slice(0, 200) }
       })
     });
 

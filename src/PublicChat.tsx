@@ -1,11 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { createClient } from '@supabase/supabase-js';
 import { Send, ArrowLeft, Mic, Square, Loader2 } from 'lucide-react';
+import { supabase } from './lib/supabase';
 import PeanutLogo from './PeanutLogo';
-
-const SUPABASE_URL = 'https://wvqdueookxtkposaeuuu.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_pEF2JfLNNVNSqP2EkWfLQA_07HIg3xu';
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 export default function PublicChat({ onBack }: { onBack: () => void }) {
   const [username, setUsername] = useState('');
@@ -159,23 +155,23 @@ export default function PublicChat({ onBack }: { onBack: () => void }) {
 
   if (!isJoined) {
     return (
-      <div className="flex justify-center items-center min-h-screen bg-slate-900 font-sans p-0 sm:p-4 text-slate-100">
-        <div className="w-full max-w-md h-[100vh] sm:h-[880px] bg-slate-950 sm:rounded-3xl shadow-2xl flex flex-col justify-between p-6 border border-slate-800">
+      <div className="flex justify-center items-center min-h-screen bg-[#F7F9F8] font-sans p-0 sm:p-6 text-neutral-900">
+        <div className="w-full max-w-md h-[100vh] sm:h-[860px] bg-white sm:rounded-[32px] flex flex-col justify-between p-6 sm:border border-neutral-200/80 animate-fade-up">
           <div>
-            <button onClick={onBack} className="text-xs text-slate-400 hover:text-white flex items-center gap-1 transition">
+            <button onClick={onBack} className="text-xs text-neutral-500 hover:text-neutral-900 flex items-center gap-1.5 transition-colors duration-200 active:scale-[0.97]">
               <ArrowLeft className="w-4 h-4" /> ย้อนกลับ
             </button>
 
             <div className="text-center pt-10 pb-6">
               <PeanutLogo size="lg" className="mx-auto mb-3" />
-              <h1 className="text-xl font-bold text-white">ห้องพูดคุยสาธารณะ & ข้อเสนอแนะ</h1>
-              <p className="text-xs text-slate-400 mt-1">ตั้งชื่อเล่นเพื่อเข้าห้องคุยสดและส่งเสียงได้ทันที</p>
+              <h1 className="text-xl font-semibold tracking-tight text-neutral-900">ห้องพูดคุยสาธารณะ & ข้อเสนอแนะ</h1>
+              <p className="text-xs text-neutral-500 mt-1">ตั้งชื่อเล่นเพื่อเข้าห้องคุยสดและส่งเสียงได้ทันที</p>
             </div>
           </div>
 
           <form onSubmit={handleJoin} className="space-y-4 my-auto">
             <div className="space-y-1.5">
-              <label className="text-xs text-slate-400 font-medium block">ชื่อเล่นของคุณ (Display Username)</label>
+              <label className="text-xs text-neutral-600 font-medium block">ชื่อเล่นของคุณ (Display Username)</label>
               <input
                 type="text"
                 required
@@ -183,19 +179,19 @@ export default function PublicChat({ onBack }: { onBack: () => void }) {
                 placeholder="ใส่ชื่อเลย"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="w-full px-4 py-3 bg-slate-900 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 transition"
+                className="w-full px-4 py-3 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl text-sm text-neutral-900 placeholder-neutral-400 focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors duration-200"
               />
             </div>
 
             <button
               type="submit"
-              className="w-full py-3.5 bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-bold text-xs rounded-xl hover:opacity-90 active:scale-95 transition shadow-lg shadow-amber-500/15"
+              className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl active:scale-[0.97] transition-all duration-150 ease-out"
             >
-              เข้าสู่ห้องแชท 💬
+              เข้าสู่ห้องแชท
             </button>
           </form>
 
-          <div className="text-center text-[11px] text-slate-500 pb-2">
+          <div className="text-center text-[11px] text-neutral-400 pb-2">
             พูดคุยอย่างสุภาพและงดใช้ถ้อยคำรุนแรง
           </div>
         </div>
@@ -204,29 +200,29 @@ export default function PublicChat({ onBack }: { onBack: () => void }) {
   }
 
   return (
-    <div className="flex justify-center items-center min-h-screen bg-slate-900 font-sans p-0 sm:p-4 text-slate-100">
-      <div className="w-full max-w-md h-[100vh] sm:h-[880px] bg-slate-950 sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden border border-slate-800">
+    <div className="flex justify-center items-center min-h-screen bg-[#F7F9F8] font-sans p-0 sm:p-6 text-neutral-900">
+      <div className="w-full max-w-md h-[100vh] sm:h-[860px] bg-white sm:rounded-[32px] flex flex-col overflow-hidden sm:border border-neutral-200/80 animate-fade-up">
         
         {/* Header */}
-        <header className="px-4 py-3 bg-slate-900/90 border-b border-slate-800 flex justify-between items-center z-10">
-          <div className="flex items-center gap-2">
-            <button onClick={onBack} className="p-1 text-slate-400 hover:text-white">
+        <header className="px-5 py-3.5 bg-white border-b border-neutral-200/80 flex justify-between items-center z-10">
+          <div className="flex items-center gap-2.5">
+            <button onClick={onBack} className="p-1.5 -ml-1.5 rounded-xl text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 transition-colors duration-200 active:scale-[0.97]">
               <ArrowLeft className="w-5 h-5" />
             </button>
             <div>
-              <h2 className="text-xs font-bold text-white flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <h2 className="text-xs font-semibold tracking-tight text-neutral-900 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                 #public-square (แชทเสียง & ข้อความ)
               </h2>
-              <span className="text-[10px] text-amber-400 font-mono">ใช้งานในชื่อ: {username}</span>
+              <span className="text-[11px] text-neutral-500">ใช้งานในชื่อ: <span className="text-emerald-700 font-medium">{username}</span></span>
             </div>
           </div>
         </header>
 
         {/* Message Log */}
-        <main className="flex-1 overflow-y-auto p-4 flex flex-col gap-2 font-mono text-xs bg-slate-950">
-          <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400 leading-relaxed mb-2">
-            💬 ยินดีต้อนรับสู่ห้องแชทสาธารณะ! พิมพ์ข้อความหรือกดปุ่มไมค์ 🎙️ เพื่อส่งข้อความเสียงสั้นๆ ได้ที่นี่
+        <main className="flex-1 overflow-y-auto p-5 flex flex-col gap-2.5 text-xs bg-[#F7F9F8]">
+          <div className="p-3.5 rounded-2xl bg-white border border-neutral-200/80 text-[12px] text-neutral-500 leading-relaxed mb-1">
+            ยินดีต้อนรับสู่ห้องแชทสาธารณะ พิมพ์ข้อความหรือกดปุ่มไมค์เพื่อส่งข้อความเสียงสั้นๆ ได้ที่นี่
           </div>
 
           {messages.map((m) => {
@@ -236,10 +232,10 @@ export default function PublicChat({ onBack }: { onBack: () => void }) {
             const audioUrl = isVoice ? m.content.replace('[VOICE]:', '') : '';
 
             return (
-              <div key={m.id} className="flex items-start gap-1.5 leading-relaxed py-1">
-                <span className="text-[10px] text-slate-600 shrink-0 font-sans mt-0.5">{timeStr}</span>
-                <span className={`font-bold shrink-0 mt-0.5 ${isMe ? 'text-amber-400' : 'text-emerald-400'}`}>
-                  &lt;{m.username}&gt;
+              <div key={m.id} className="flex items-start gap-2 leading-relaxed py-0.5 animate-fade-in">
+                <span className="text-[10px] text-neutral-400 shrink-0 mt-0.5 tabular-nums">{timeStr}</span>
+                <span className={`font-semibold shrink-0 mt-0.5 ${isMe ? 'text-emerald-700' : 'text-neutral-800'}`}>
+                  {m.username}:
                 </span>
                 
                 {isVoice ? (
@@ -251,7 +247,7 @@ export default function PublicChat({ onBack }: { onBack: () => void }) {
                     className="h-8 max-w-[210px] my-0.5" 
                   />
                 ) : (
-                  <span className="text-slate-200 break-all">{m.content}</span>
+                  <span className="text-neutral-700 break-all">{m.content}</span>
                 )}
               </div>
             );
@@ -260,20 +256,20 @@ export default function PublicChat({ onBack }: { onBack: () => void }) {
         </main>
 
         {/* Input & Record Form */}
-        <form onSubmit={handleSendMessage} className="p-3 bg-slate-900 border-t border-slate-800 flex items-center gap-2">
+        <form onSubmit={handleSendMessage} className="p-3.5 bg-white border-t border-neutral-200/80 flex items-center gap-2">
           {isRecording ? (
-            <div className="flex-1 flex items-center justify-between bg-rose-500/10 border border-rose-500/40 rounded-xl px-4 py-2 text-xs text-rose-400 animate-pulse">
+            <div className="flex-1 flex items-center justify-between bg-rose-50 border border-rose-200/80 rounded-xl px-4 py-2 text-xs text-rose-700">
               <span>กำลังอัดเสียง...</span>
               <button
                 type="button"
                 onClick={stopRecording}
-                className="flex items-center gap-1 bg-rose-500 text-white font-bold px-3 py-1 rounded-lg text-[11px] hover:bg-rose-600 transition"
+                className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold px-3 py-1.5 rounded-lg text-[11px] active:scale-[0.97] transition-all duration-150"
               >
-                <Square className="w-3.5 h-3.5 fill-white" /> หยุดและส่ง
+                <Square className="w-3 h-3 fill-white" /> หยุดและส่ง
               </button>
             </div>
           ) : uploadingAudio ? (
-            <div className="flex-1 flex items-center justify-center gap-2 bg-slate-950 border border-slate-800 rounded-xl py-2.5 text-xs text-amber-400">
+            <div className="flex-1 flex items-center justify-center gap-2 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl py-2.5 text-xs text-emerald-700">
               <Loader2 className="w-4 h-4 animate-spin" /> กำลังส่งเสียง...
             </div>
           ) : (
@@ -281,7 +277,7 @@ export default function PublicChat({ onBack }: { onBack: () => void }) {
               <button
                 type="button"
                 onClick={startRecording}
-                className="w-9 h-9 rounded-xl bg-slate-950 border border-slate-800 text-slate-400 hover:text-rose-400 hover:border-rose-500/40 flex items-center justify-center transition shrink-0"
+                className="w-9 h-9 rounded-xl bg-[#F7F9F8] border border-neutral-200/80 text-neutral-500 hover:text-rose-600 hover:border-rose-200 flex items-center justify-center active:scale-[0.97] transition-all duration-150 shrink-0"
                 title="กดเพื่ออัดเสียง"
               >
                 <Mic className="w-4 h-4" />
@@ -292,12 +288,12 @@ export default function PublicChat({ onBack }: { onBack: () => void }) {
                 placeholder="พิมพ์ข้อความ..."
                 value={inputMsg}
                 onChange={(e) => setInputMsg(e.target.value)}
-                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
+                className="flex-1 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl px-3.5 py-2.5 text-xs text-neutral-900 placeholder-neutral-400 focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors duration-200"
               />
 
               <button
                 type="submit"
-                className="w-9 h-9 rounded-xl bg-amber-500 text-slate-950 font-bold flex items-center justify-center hover:opacity-90 active:scale-95 transition shrink-0"
+                className="w-9 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center justify-center active:scale-[0.97] transition-all duration-150 shrink-0"
               >
                 <Send className="w-4 h-4" />
               </button>

@@ -1,32 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { createClient } from '@supabase/supabase-js';
 import {
   Heart, X, MessageSquare, User, LogOut, Sparkles, Send,
   ArrowLeft, Loader2, Mic, Square, Plus, Trash2,
   ChevronLeft, ChevronRight, Star, ShieldCheck, SlidersHorizontal, Bell, RotateCcw, BellOff, Image as ImageIcon, RefreshCw,
-  Flag, ShieldAlert, BadgeCheck, Mail, KeyRound, ArrowRight
+  Flag, ShieldAlert, BadgeCheck, Mail, KeyRound, ArrowRight, UserMinus
 } from 'lucide-react';
+import { supabase, verifyAuthClient, PUBLIC_PROFILE_COLUMNS, PUBLIC_PROFILE_COLUMNS_WITH_STATUS } from './lib/supabase';
 import PeanutLogo, { PeanutIcon } from './PeanutLogo';
-
-const SUPABASE_URL = 'https://wvqdueookxtkposaeuuu.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_pEF2JfLNNVNSqP2EkWfLQA_07HIg3xu';
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
-// Client พิเศษสำหรับการยืนยัน OTP อีเมล @ku.th โดยไม่ทับ Session ผู้ใช้เดิม
-const verifyAuthClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: {
-    persistSession: false,
-    autoRefreshToken: false,
-    detectSessionInUrl: false,
-    storage: {
-      getItem: () => null,
-      setItem: () => {},
-      removeItem: () => {}
-    }
-  }
-});
-
-const ONESIGNAL_APP_ID = 'b0557601-dffe-4e26-8e78-b0695de8b150';
 
 const KU_FACULTIES = [
   'ไม่ระบุ',
@@ -60,9 +40,18 @@ export default function PeanutsMain({
   const [isRefreshingDiscover, setIsRefreshingDiscover] = useState(false);
   const [isRefreshingMatches, setIsRefreshingMatches] = useState(false);
 
-  // Swipe Animation State
+  // Swipe Animation & Touch Drag State
   const [swipeDirection, setSwipeDirection] = useState<'like' | 'pass' | 'superlike' | 'rewind' | null>(null);
   const [isAnimating, setIsAnimating] = useState(false);
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const touchStartXRef = useRef<number | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
+  const isDraggingRef = useRef(false);
+  const [infoToast, setInfoToast] = useState<string | null>(null);
+  const showInfoToast = (msg: string) => {
+    setInfoToast(msg);
+    setTimeout(() => setInfoToast(null), 2600);
+  };
 
   // Modals & Safety
   const [selectedProfile, setSelectedProfile] = useState<any>(null);
@@ -261,12 +250,17 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     } catch (e) {}
   };
 
-  // Verified Badge Component
-  const VerifiedBadge = ({ size = 'sm' }: { size?: 'sm' | 'md' }) => (
-    <span className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 font-bold ${size === 'md' ? 'text-[11px]' : 'text-[9px]'}`}>
-      <BadgeCheck className={size === 'md' ? 'w-3.5 h-3.5' : 'w-3 h-3'} /> KU Verified
-    </span>
-  );
+  // Verified / Non-verified Badge Component
+  const VerifiedBadge = ({ size = 'sm', verified = true }: { size?: 'sm' | 'md'; verified?: boolean }) =>
+    verified ? (
+      <span className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-semibold shrink-0 ${size === 'md' ? 'text-[11px]' : 'text-[9px]'}`}>
+        <BadgeCheck className={size === 'md' ? 'w-3.5 h-3.5 text-emerald-600' : 'w-3 h-3 text-emerald-600'} /> KU Verified
+      </span>
+    ) : (
+      <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full bg-neutral-100 border border-neutral-200/80 text-neutral-500 font-medium shrink-0 ${size === 'md' ? 'text-[11px]' : 'text-[9px]'}`}>
+        non verified
+      </span>
+    );
 
   // ===== ระบบยืนยันตัวตน @ku.th ภายหลัง =====
   const showVerifyToastMsg = (msg: string, type: 'success' | 'error' = 'success') => {
@@ -384,13 +378,43 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     return list;
   };
 
+  // Local persistence helpers (graceful fallback if SQL migration not run yet)
+  const getLastReadMap = (): { [userId: string]: string } => {
+    try {
+      return JSON.parse(localStorage.getItem(`peanuts_last_read_${session.user.id}`) || '{}');
+    } catch {
+      return {};
+    }
+  };
+  const markChatAsRead = (partnerId: string) => {
+    const map = getLastReadMap();
+    map[partnerId] = new Date().toISOString();
+    localStorage.setItem(`peanuts_last_read_${session.user.id}`, JSON.stringify(map));
+  };
+  const getLocalPassedIds = (): string[] => {
+    try {
+      return JSON.parse(localStorage.getItem(`peanuts_passed_${session.user.id}`) || '[]');
+    } catch {
+      return [];
+    }
+  };
+  const addLocalPassedId = (targetId: string) => {
+    const ids = new Set(getLocalPassedIds());
+    ids.add(targetId);
+    localStorage.setItem(`peanuts_passed_${session.user.id}`, JSON.stringify(Array.from(ids)));
+  };
+  const removeLocalPassedId = (targetId: string) => {
+    const ids = getLocalPassedIds().filter((id) => id !== targetId);
+    localStorage.setItem(`peanuts_passed_${session.user.id}`, JSON.stringify(ids));
+  };
+
   const handleOpenProfileDetail = async (userProfile: any) => {
     if (!userProfile) return;
     setDetailPhotoIndex(0);
     try {
       const { data } = await supabase
         .from('profiles')
-        .select('*')
+        .select(PUBLIC_PROFILE_COLUMNS)
         .eq('id', userProfile.id)
         .single();
 
@@ -406,6 +430,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
   const handleOpenChat = (matchUser: any) => {
     setActiveChat(matchUser);
+    markChatAsRead(matchUser.id);
     setUnreadCounts((prev) => {
       const copy = { ...prev };
       delete copy[matchUser.id];
@@ -476,6 +501,62 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     fetchMatches(updatedBlocked);
   };
 
+  const handleUnmatchUser = async (targetUser: any) => {
+    if (!confirm(`ต้องการยกเลิก Match กับ ${targetUser.display_name} หรือไม่?`)) return;
+
+    const { error } = await supabase
+      .from('likes')
+      .delete()
+      .eq('user_id', session.user.id)
+      .eq('liked_user_id', targetUser.id);
+
+    if (error) {
+      alert('ยกเลิก Match ไม่สำเร็จ: ' + error.message);
+      return;
+    }
+
+    if (activeChat?.id === targetUser.id) setActiveChat(null);
+    setMatches((prev) => prev.filter((m) => m.id !== targetUser.id));
+    setUnreadCounts((prev) => {
+      const copy = { ...prev };
+      delete copy[targetUser.id];
+      return copy;
+    });
+    showInfoToast(`ยกเลิก Match กับ ${targetUser.display_name} แล้ว`);
+  };
+
+  const handleDeleteAccount = async () => {
+    const confirmed = confirm(
+      'ต้องการลบบัญชีและข้อมูลทั้งหมดของคุณถาวรหรือไม่? การกระทำนี้ไม่สามารถย้อนกลับได้'
+    );
+    if (!confirmed) return;
+
+    const userId = session.user.id;
+    try {
+      // ลบไฟล์รูปโปรไฟล์ของตัวเองออกจาก Storage (best effort)
+      const pathsToRemove = photos
+        .map((url) => extractStoragePath(url, 'avatars'))
+        .filter((p): p is string => Boolean(p));
+      if (pathsToRemove.length > 0) {
+        await supabase.storage.from('avatars').remove(pathsToRemove);
+      }
+
+      await supabase.from('messages').delete().or(`sender_id.eq.${userId},receiver_id.eq.${userId}`);
+      await supabase.from('likes').delete().or(`user_id.eq.${userId},liked_user_id.eq.${userId}`);
+      await supabase.from('blocks').delete().or(`blocker_id.eq.${userId},blocked_user_id.eq.${userId}`);
+      try {
+        await supabase.from('passes').delete().or(`user_id.eq.${userId},passed_user_id.eq.${userId}`);
+      } catch {}
+      await supabase.from('profiles').delete().eq('id', userId);
+
+      localStorage.removeItem(`peanuts_passed_${userId}`);
+      localStorage.removeItem(`peanuts_last_read_${userId}`);
+      await supabase.auth.signOut();
+    } catch (err: any) {
+      alert('ลบบัญชีไม่สำเร็จ: ' + (err?.message || 'เกิดข้อผิดพลาด'));
+    }
+  };
+
   useEffect(() => {
     if (session?.user) {
       loadMyProfile();
@@ -508,11 +589,16 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
           if (newMsg.content.startsWith('[VOICE]:')) msgPreview = '🎙️ ข้อความเสียง';
           if (newMsg.content.startsWith('[IMAGE]:')) msgPreview = '📷 รูปภาพ';
 
-          setMatches((prevMatches) =>
-            prevMatches.map((m) =>
-              m.id === newMsg.sender_id ? { ...m, lastMessage: msgPreview } : m
-            )
-          );
+          setMatches((prevMatches) => {
+            const updated = prevMatches.map((m) =>
+              m.id === newMsg.sender_id
+                ? { ...m, lastMessage: msgPreview, lastMessageAt: newMsg.created_at }
+                : m
+            );
+            return updated.sort((a, b) =>
+              (b.lastMessageAt || '').localeCompare(a.lastMessageAt || '')
+            );
+          });
 
           if (!activeChat || activeChat.id !== newMsg.sender_id) {
             setUnreadCounts((prev) => ({
@@ -532,6 +618,8 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
               }
               return prevMatches;
             });
+          } else {
+            markChatAsRead(newMsg.sender_id);
           }
         }
       )
@@ -686,21 +774,38 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     const currentBlocked = overrideBlocked || blockedUserIds;
     const useVerifiedFilter = onlyVerified !== undefined ? onlyVerified : verifiedFilter;
 
-    const { data: myLikes } = await supabase
-      .from('likes')
-      .select('liked_user_id')
-      .eq('user_id', session.user.id);
+    // ดึงคนที่เราเคยไลก์ + คนที่มาไลก์เรา + คนที่เคยกดข้าม
+    const [{ data: myLikes }, { data: likesMe }] = await Promise.all([
+      supabase.from('likes').select('liked_user_id').eq('user_id', session.user.id),
+      supabase.from('likes').select('user_id').eq('liked_user_id', session.user.id)
+    ]);
 
-    const swipedIds = myLikes ? myLikes.map((l) => l.liked_user_id) : [];
-    swipedIds.push(session.user.id);
+    let passedFromDb: string[] = [];
+    try {
+      const { data: passRows, error: passErr } = await supabase
+        .from('passes')
+        .select('passed_user_id')
+        .eq('user_id', session.user.id);
+      if (!passErr && passRows) {
+        passedFromDb = passRows.map((p) => p.passed_user_id);
+      }
+    } catch {}
 
-    const excludeIds = Array.from(new Set([...swipedIds, ...currentBlocked]));
+    const excludeSet = new Set<string>([
+      session.user.id,
+      ...(myLikes ? myLikes.map((l) => l.liked_user_id) : []),
+      ...currentBlocked,
+      ...passedFromDb,
+      ...getLocalPassedIds()
+    ]);
+
+    const likedMeSet = new Set<string>(likesMe ? likesMe.map((l) => l.user_id) : []);
 
     let query = supabase
       .from('profiles')
-      .select('*')
+      .select(PUBLIC_PROFILE_COLUMNS_WITH_STATUS)
       .eq('is_profile_completed', true)
-      .not('id', 'in', `(${excludeIds.join(',')})`);
+      .limit(100);
 
     if (targetGender && targetGender !== 'all') {
       query = query.eq('gender', targetGender);
@@ -712,13 +817,13 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
     const { data, error } = await query;
 
-    let resultData = data;
+    let resultData: any[] | null = data;
     if (error) {
       // Fallback กรณีที่ยังไม่ได้เพิ่มคอลัมน์ is_profile_completed ใน Database
       let fallbackQuery = supabase
         .from('profiles')
-        .select('*')
-        .not('id', 'in', `(${excludeIds.join(',')})`);
+        .select(PUBLIC_PROFILE_COLUMNS)
+        .limit(100);
 
       if (targetGender && targetGender !== 'all') {
         fallbackQuery = fallbackQuery.eq('gender', targetGender);
@@ -728,26 +833,37 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
         fallbackQuery = fallbackQuery.eq('is_verified', true);
       }
 
-      const { data: fallbackData } = await fallbackQuery;
+      const { data: fallbackData, error: fallbackError } = await fallbackQuery;
+      if (fallbackError) {
+        console.error('fetchDiscoverProfiles fallback error:', fallbackError);
+      }
       resultData = fallbackData;
     }
 
     if (resultData) {
-      // กรองซ้ำอีกชั้น: ต้องมีรูปภาพอย่างน้อย 1 รูป และ (ถ้ามีฟิลด์) is_profile_completed ต้องเป็น true
+      // กรอง excluded IDs ฝั่ง client เพื่อหลีกเลี่ยง URL length limit จาก .not('id', 'in', ...)
       const validProfiles = resultData.filter((p) => {
+        if (excludeSet.has(p.id)) return false;
         if (p.is_profile_completed !== undefined && p.is_profile_completed !== null) {
           if (!p.is_profile_completed) return false;
         }
         return getProfilePhotos(p).length > 0;
       });
 
-      const shuffled = [...validProfiles];
-      for (let i = shuffled.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-      }
+      const shuffleArr = (arr: any[]) => {
+        const copy = [...arr];
+        for (let i = copy.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [copy[i], copy[j]] = [copy[j], copy[i]];
+        }
+        return copy;
+      };
 
-      setProfiles(shuffled);
+      // ดันคนที่เคยกดไลก์เรามาไว้บนสุดของคิวเพื่อเพิ่มโอกาสแมทช์จริง
+      const admirers = shuffleArr(validProfiles.filter((p) => likedMeSet.has(p.id)));
+      const others = shuffleArr(validProfiles.filter((p) => !likedMeSet.has(p.id)));
+
+      setProfiles([...admirers, ...others]);
       setCurrentIndex(0);
       setCardPhotoIndex(0);
       setHistoryStack([]);
@@ -789,21 +905,43 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
         return;
       }
 
-      const { data: matchedProfiles } = await supabase
+      const { data: matchedProfiles, error: matchProfileErr } = await supabase
         .from('profiles')
-        .select('*')
+        .select(PUBLIC_PROFILE_COLUMNS)
         .in('id', matchIds);
 
+      if (matchProfileErr) {
+        console.error('fetchMatches profiles error:', matchProfileErr);
+      }
+
       if (matchedProfiles) {
+        const lastReadMap = getLastReadMap();
+        const nextUnread: { [userId: string]: number } = {};
+
         const matchesWithLastMsg = await Promise.all(
           matchedProfiles.map(async (profile) => {
             const { data: lastMsg } = await supabase
               .from('messages')
-              .select('*')
+              .select('content, created_at, sender_id')
               .or(`and(sender_id.eq.${session.user.id},receiver_id.eq.${profile.id}),and(sender_id.eq.${profile.id},receiver_id.eq.${session.user.id})`)
               .order('created_at', { ascending: false })
               .limit(1)
-              .single();
+              .maybeSingle();
+
+            // คำนวณ unread จากเวลาที่อ่านล่าสุดในเครื่อง
+            const lastReadAt = lastReadMap[profile.id];
+            let unreadQuery = supabase
+              .from('messages')
+              .select('id', { count: 'exact', head: true })
+              .eq('sender_id', profile.id)
+              .eq('receiver_id', session.user.id);
+            if (lastReadAt) {
+              unreadQuery = unreadQuery.gt('created_at', lastReadAt);
+            }
+            const { count } = await unreadQuery;
+            if (count && count > 0) {
+              nextUnread[profile.id] = count;
+            }
 
             let msgPreview = 'เริ่มส่งข้อความทักทายกันเลย!';
             if (lastMsg) {
@@ -814,10 +952,18 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
             return {
               ...profile,
-              lastMessage: msgPreview
+              lastMessage: msgPreview,
+              lastMessageAt: lastMsg?.created_at || ''
             };
           })
         );
+
+        // เรียงลำดับคู่ Match ตามเวลาข้อความล่าสุด
+        matchesWithLastMsg.sort((a, b) =>
+          (b.lastMessageAt || '').localeCompare(a.lastMessageAt || '')
+        );
+
+        setUnreadCounts(nextUnread);
         setMatches(matchesWithLastMsg);
       }
     } else {
@@ -841,27 +987,38 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     if (currentIndex >= profiles.length) return;
     const targetUser = profiles[currentIndex];
 
-    await supabase.from('likes').insert({
+    const { error: likeErr } = await supabase.from('likes').insert({
       user_id: session.user.id,
-      liked_user_id: targetUser.id
+      liked_user_id: targetUser.id,
+      is_super_like: isSuperLike
     });
+    if (likeErr && likeErr.message?.includes('is_super_like')) {
+      await supabase.from('likes').insert({
+        user_id: session.user.id,
+        liked_user_id: targetUser.id
+      });
+    }
 
     const { data: isMutual } = await supabase
       .from('likes')
-      .select('*')
+      .select('user_id')
       .eq('user_id', targetUser.id)
       .eq('liked_user_id', session.user.id)
-      .single();
+      .maybeSingle();
 
-    if (isMutual || isSuperLike) {
+    if (isMutual) {
       setMatchedUser(targetUser);
-      sendPushToDevice(targetUser.id, "It's a Match! 🎉", `${displayName} ได้ถูกใจคุณกลับแล้ว เข้าไปทักทายเลย!`);
+      sendPushToDevice(targetUser.id, "It's a Match!", `${displayName || 'มีคน'} ได้ถูกใจคุณกลับแล้ว เข้าไปทักทายเลย`);
+    } else if (isSuperLike) {
+      showInfoToast(`ส่ง Super Like ให้ ${targetUser.display_name} แล้ว`);
+      sendPushToDevice(targetUser.id, 'มีคนส่ง Super Like ให้คุณ', `${displayName || 'ใครบางคน'} สนใจโปรไฟล์ของคุณเป็นพิเศษ`);
     }
 
     setHistoryStack((prev) => [...prev, currentIndex]);
     setCurrentIndex((prev) => prev + 1);
     setCardPhotoIndex(0);
-    fetchMatches();
+    setDragOffsetX(0);
+    if (isMutual) fetchMatches();
   };
 
   const onLikeClick = (isSuperLike = false) => {
@@ -869,21 +1026,86 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
   };
 
   const onPassClick = () => {
-    triggerSwipe('pass', () => {
+    triggerSwipe('pass', async () => {
+      const targetUser = profiles[currentIndex];
+      if (targetUser) {
+        addLocalPassedId(targetUser.id);
+        try {
+          await supabase.from('passes').insert({
+            user_id: session.user.id,
+            passed_user_id: targetUser.id
+          });
+        } catch {}
+      }
       setHistoryStack((prev) => [...prev, currentIndex]);
       setCurrentIndex((prev) => prev + 1);
       setCardPhotoIndex(0);
+      setDragOffsetX(0);
     });
   };
 
-  const onRewindClick = () => {
+  const onRewindClick = async () => {
     if (historyStack.length === 0 || isAnimating) return;
     const lastIndex = historyStack[historyStack.length - 1];
+    const rewoundUser = profiles[lastIndex];
+    if (rewoundUser) {
+      removeLocalPassedId(rewoundUser.id);
+      try {
+        await supabase
+          .from('passes')
+          .delete()
+          .eq('user_id', session.user.id)
+          .eq('passed_user_id', rewoundUser.id);
+      } catch {}
+    }
     setHistoryStack((prev) => prev.slice(0, -1));
     setCurrentIndex(lastIndex);
     setCardPhotoIndex(0);
+    setDragOffsetX(0);
     setSwipeDirection('rewind');
     setTimeout(() => setSwipeDirection(null), 250);
+  };
+
+  const handleResetPasses = async () => {
+    localStorage.removeItem(`peanuts_passed_${session.user.id}`);
+    try {
+      await supabase
+        .from('passes')
+        .delete()
+        .eq('user_id', session.user.id);
+    } catch {}
+    showInfoToast('รีเซ็ตคนที่เคยปัดข้ามแล้ว');
+    await fetchDiscoverProfiles(interestedIn);
+  };
+
+  // Touch Swipe Gesture handlers for mobile Discover card
+  const handleCardTouchStart = (e: React.TouchEvent) => {
+    if (isAnimating) return;
+    touchStartXRef.current = e.touches[0].clientX;
+    touchStartYRef.current = e.touches[0].clientY;
+    isDraggingRef.current = true;
+  };
+  const handleCardTouchMove = (e: React.TouchEvent) => {
+    if (!isDraggingRef.current || touchStartXRef.current === null || touchStartYRef.current === null) return;
+    const dx = e.touches[0].clientX - touchStartXRef.current;
+    const dy = e.touches[0].clientY - touchStartYRef.current;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      setDragOffsetX(dx);
+    }
+  };
+  const handleCardTouchEnd = () => {
+    if (!isDraggingRef.current) return;
+    isDraggingRef.current = false;
+    touchStartXRef.current = null;
+    touchStartYRef.current = null;
+
+    if (dragOffsetX > 90) {
+      onLikeClick(false);
+    } else if (dragOffsetX < -90) {
+      onPassClick();
+    } else {
+      setDragOffsetX(0);
+    }
   };
 
   const fetchMessages = async (targetId: string) => {
@@ -922,6 +1144,16 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
     if (!error && data) {
       setMessages((prev) => prev.map((m) => (m.id === tempMsg.id ? data : m)));
+      markChatAsRead(activeChat.id);
+      setMatches((prev) =>
+        prev
+          .map((m) =>
+            m.id === activeChat.id
+              ? { ...m, lastMessage: textToSend, lastMessageAt: data.created_at }
+              : m
+          )
+          .sort((a, b) => (b.lastMessageAt || '').localeCompare(a.lastMessageAt || ''))
+      );
       sendPushToDevice(activeChat.id, displayName || 'ข้อความใหม่', textToSend);
     }
   };
@@ -1126,15 +1358,33 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
       sendPushToDevice(activeChat.id, displayName || 'ข้อความใหม่', '📷 ส่งรูปภาพถึงคุณ');
     } catch (err) {
       console.error('Chat image upload error:', err);
-    } fontFinally: {
+    } finally {
       setUploadingChatImage(false);
     }
   };
 
-  const handleRemovePhoto = (slotIndex: number) => {
+  const extractStoragePath = (publicUrl: string, bucket: string): string | null => {
+    if (!publicUrl) return null;
+    const marker = `/storage/v1/object/public/${bucket}/`;
+    const idx = publicUrl.indexOf(marker);
+    if (idx === -1) return null;
+    return decodeURIComponent(publicUrl.slice(idx + marker.length).split('?')[0]);
+  };
+
+  const handleRemovePhoto = async (slotIndex: number) => {
+    const oldUrl = photos[slotIndex];
     const newPhotos = [...photos];
     newPhotos[slotIndex] = '';
     setPhotos(newPhotos);
+
+    const path = extractStoragePath(oldUrl, 'avatars');
+    if (path) {
+      try {
+        await supabase.storage.from('avatars').remove([path]);
+      } catch (err) {
+        console.error('Remove old storage file error:', err);
+      }
+    }
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -1190,9 +1440,16 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
   const totalUnreadCount = Object.values(unreadCounts).reduce((a, b) => a + b, 0);
 
   return (
-    <div className="flex justify-center items-center min-h-screen bg-slate-950 font-sans p-0 sm:p-4 text-slate-100 selection:bg-emerald-500 selection:text-slate-950">
-      <div className="w-full max-w-md h-[100vh] sm:h-[880px] bg-[#0b0e14] sm:rounded-[36px] shadow-2xl flex flex-col justify-between overflow-hidden border border-slate-800/80 relative">
+    <div className="flex justify-center items-center min-h-screen bg-[#F7F9F8] font-sans p-0 sm:p-6 text-neutral-900 selection:bg-emerald-100 selection:text-emerald-900">
+      <div className="w-full max-w-md h-[100vh] sm:h-[860px] bg-[#F7F9F8] sm:rounded-[32px] flex flex-col justify-between overflow-hidden sm:border border-neutral-200/80 relative">
         
+        {/* INFO TOAST */}
+        {infoToast && (
+          <div className="absolute top-3 inset-x-4 z-50 bg-neutral-900 text-white text-xs font-medium px-4 py-2.5 rounded-2xl text-center animate-fade-up pointer-events-none">
+            {infoToast}
+          </div>
+        )}
+
         {/* TOAST NOTIFICATION FLOATING BANNER */}
         {toastNotification && (
           <div 
@@ -1201,43 +1458,43 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
               setTab('matches');
               setToastNotification(null);
             }}
-            className="absolute top-3 inset-x-3 z-50 bg-[#121721]/95 border border-amber-500/50 p-3 rounded-2xl shadow-2xl flex items-center gap-3 backdrop-blur-md cursor-pointer hover:bg-slate-900 transition animate-in slide-in-from-top duration-300"
+            className="absolute top-3 inset-x-3 z-50 bg-white border border-neutral-200/80 p-3.5 rounded-2xl flex items-center gap-3 cursor-pointer hover:bg-neutral-50 active:scale-[0.98] transition-all duration-150 ease-out animate-fade-up"
           >
-            <div className="w-10 h-10 rounded-full bg-slate-800 border border-amber-400 overflow-hidden shrink-0">
+            <div className="w-10 h-10 rounded-full bg-neutral-100 border border-emerald-200 overflow-hidden shrink-0">
               <img src={getProfilePhotos(toastNotification.senderObj)[0] || toastNotification.senderObj.avatar_url} alt="" className="w-full h-full object-cover" />
             </div>
             <div className="flex-1 min-w-0">
-              <div className="flex justify-between items-center">
-                <span className="text-xs font-bold text-white truncate">{toastNotification.senderName}</span>
-                <span className="text-[9px] bg-amber-500 text-slate-950 font-bold px-1.5 py-0.5 rounded-full">ข้อความใหม่</span>
+              <div className="flex justify-between items-center gap-2">
+                <span className="text-xs font-semibold text-neutral-900 truncate">{toastNotification.senderName}</span>
+                <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-semibold px-2 py-0.5 rounded-full shrink-0">ข้อความใหม่</span>
               </div>
-              <p className="text-[11px] text-slate-300 truncate font-sans">{toastNotification.text}</p>
+              <p className="text-[11px] text-neutral-500 truncate font-sans mt-0.5">{toastNotification.text}</p>
             </div>
           </div>
         )}
 
         {/* --- FILTER & GUIDE MODAL --- */}
         {showFilterModal && (
-          <div className="absolute inset-0 bg-slate-950/90 z-50 flex flex-col justify-end backdrop-blur-md animate-in slide-in-from-bottom duration-300">
-            <div className="bg-[#121721] border-t border-slate-800 rounded-t-3xl p-6 space-y-6 max-h-[85vh] overflow-y-auto">
-              <div className="flex justify-between items-center border-b border-slate-800 pb-3">
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <SlidersHorizontal className="w-4 h-4 text-amber-400" /> ตั้งค่า & คู่มือการใช้งาน
+          <div className="absolute inset-0 bg-neutral-900/35 z-50 flex flex-col justify-end backdrop-blur-[2px] animate-fade-in">
+            <div className="bg-white border-t border-neutral-200/80 rounded-t-3xl p-6 space-y-6 max-h-[85vh] overflow-y-auto animate-sheet-up">
+              <div className="flex justify-between items-center border-b border-neutral-200/80 pb-3.5">
+                <h3 className="text-sm font-semibold tracking-tight text-neutral-900 flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-emerald-600" /> ตั้งค่า & คู่มือการใช้งาน
                 </h3>
-                <button onClick={() => setShowFilterModal(false)} className="p-1 text-slate-400 hover:text-white">
+                <button onClick={() => setShowFilterModal(false)} className="p-1.5 -mr-1.5 rounded-xl text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors duration-200">
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
               <div>
-                <label className="text-xs text-slate-300 font-bold block mb-2">
-                  🔍 อยากปัดเจอเพศไหน
+                <label className="text-xs text-neutral-900 font-semibold block mb-2.5">
+                  อยากปัดเจอเพศไหน
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   {[
-                    { id: 'all', label: 'ทั้งหมด / ทุกเพศ' },
-                    { id: 'ชาย', label: 'เฉพาะผู้ชาย' },
-                    { id: 'หญิง', label: 'เฉพาะผู้หญิง' }
+                    { id: 'all', label: 'ทั้งหมด' },
+                    { id: 'ชาย', label: 'ผู้ชาย' },
+                    { id: 'หญิง', label: 'ผู้หญิง' }
                   ].map((opt) => (
                     <button
                       key={opt.id}
@@ -1246,10 +1503,10 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                         fetchDiscoverProfiles(opt.id, undefined, verifiedFilter);
                         setShowFilterModal(false);
                       }}
-                      className={`py-3 rounded-xl text-xs font-bold transition border ${
+                      className={`py-2.5 rounded-xl text-xs font-medium border active:scale-[0.97] transition-all duration-150 ${
                         interestedIn === opt.id
-                          ? 'bg-amber-500/20 border-amber-500 text-amber-300'
-                          : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-emerald-50 border-emerald-500/50 text-emerald-700 font-semibold'
+                          : 'bg-white border-neutral-200/80 text-neutral-600 hover:bg-neutral-50'
                       }`}
                     >
                       {opt.label}
@@ -1259,9 +1516,9 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
               </div>
 
               {/* KU Verified Filter */}
-              <div className="pt-2 border-t border-slate-800/80">
-                <label className="text-xs text-slate-300 font-bold block mb-2">
-                  🎓 การยืนยันตัวตนนิสิต มก.
+              <div className="pt-4 border-t border-neutral-200/80">
+                <label className="text-xs text-neutral-900 font-semibold block mb-2.5">
+                  การยืนยันตัวตนนิสิต มก.
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -1270,10 +1527,10 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                       fetchDiscoverProfiles(interestedIn, undefined, false);
                       setShowFilterModal(false);
                     }}
-                    className={`py-3 rounded-xl text-xs font-bold transition border ${
+                    className={`py-2.5 rounded-xl text-xs font-medium border active:scale-[0.97] transition-all duration-150 ${
                       !verifiedFilter
-                        ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
-                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                        ? 'bg-emerald-50 border-emerald-500/50 text-emerald-700 font-semibold'
+                        : 'bg-white border-neutral-200/80 text-neutral-600 hover:bg-neutral-50'
                     }`}
                   >
                     แสดงทั้งหมด
@@ -1284,42 +1541,42 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                       fetchDiscoverProfiles(interestedIn, undefined, true);
                       setShowFilterModal(false);
                     }}
-                    className={`py-3 rounded-xl text-xs font-bold transition border flex items-center justify-center gap-1 ${
+                    className={`py-2.5 px-2 rounded-xl text-xs font-medium border active:scale-[0.97] transition-all duration-150 flex items-center justify-center gap-1 ${
                       verifiedFilter
-                        ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
-                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                        ? 'bg-emerald-50 border-emerald-500/50 text-emerald-700 font-semibold'
+                        : 'bg-white border-neutral-200/80 text-neutral-600 hover:bg-neutral-50'
                     }`}
                   >
-                    <BadgeCheck className="w-4 h-4 text-emerald-400" /> เฉพาะนิสิตที่ยืนยัน (@ku.th)
+                    <BadgeCheck className="w-4 h-4 text-emerald-600 shrink-0" /> เฉพาะ @ku.th
                   </button>
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-slate-800/80 space-y-3">
-                <label className="text-xs text-amber-400 font-bold block">
-                  📱 วิธีเพิ่มแอปไปยังหน้าจอโฮม (เพื่อรับการแจ้งเตือน)
+              <div className="pt-4 border-t border-neutral-200/80 space-y-3">
+                <label className="text-xs text-neutral-900 font-semibold block">
+                  วิธีเพิ่มแอปไปยังหน้าจอโฮม (เพื่อรับการแจ้งเตือน)
                 </label>
 
-                <div className="space-y-2 text-[11px] font-sans">
-                  <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl space-y-1">
-                    <span className="font-bold text-slate-200 flex items-center gap-1">
+                <div className="space-y-3 text-[12px] font-sans text-neutral-600">
+                  <div className="space-y-1">
+                    <span className="font-semibold text-neutral-800 block">
                       สำหรับ iPhone / iPad (Safari):
                     </span>
-                    <ol className="list-decimal list-inside text-slate-400 space-y-0.5 pl-1 leading-relaxed">
-                      <li>กดปุ่มแชร์ <span className="text-white">📤</span> บริเวณด้านล่างของจอ Safari</li>
-                      <li>เลื่อนลงมาเลือก <span className="text-white font-medium">"เพิ่มไปยังหน้าจอโฮม"</span> (Add to Home Screen)</li>
-                      <li>กด <span className="text-emerald-400 font-medium">"เพิ่ม"</span> ที่มุมขวาบน</li>
+                    <ol className="list-decimal list-inside text-neutral-500 space-y-0.5 pl-1 leading-relaxed">
+                      <li>กดปุ่มแชร์บริเวณด้านล่างของจอ Safari</li>
+                      <li>เลื่อนลงมาเลือก <span className="text-neutral-800 font-medium">"เพิ่มไปยังหน้าจอโฮม"</span> (Add to Home Screen)</li>
+                      <li>กด <span className="text-emerald-700 font-medium">"เพิ่ม"</span> ที่มุมขวาบน</li>
                     </ol>
                   </div>
 
-                  <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl space-y-1">
-                    <span className="font-bold text-slate-200 flex items-center gap-1">
+                  <div className="pt-3 border-t border-neutral-200/60 space-y-1">
+                    <span className="font-semibold text-neutral-800 block">
                       สำหรับ Android (Chrome):
                     </span>
-                    <ol className="list-decimal list-inside text-slate-400 space-y-0.5 pl-1 leading-relaxed">
-                      <li>กดปุ่มเมนู 3 จุด <span className="text-white font-bold">⋮</span> ที่มุมขวาบนของ Chrome</li>
-                      <li>เลือก <span className="text-white font-medium">"เพิ่มไปยังหน้าจอโฮม"</span> หรือ <span className="text-white font-medium">"ติดตั้งแอป"</span></li>
-                      <li>กด <span className="text-emerald-400 font-medium">"เพิ่ม"</span> เพื่อยืนยัน</li>
+                    <ol className="list-decimal list-inside text-neutral-500 space-y-0.5 pl-1 leading-relaxed">
+                      <li>กดปุ่มเมนู 3 จุดที่มุมขวาบนของ Chrome</li>
+                      <li>เลือก <span className="text-neutral-800 font-medium">"เพิ่มไปยังหน้าจอโฮม"</span> หรือ <span className="text-neutral-800 font-medium">"ติดตั้งแอป"</span></li>
+                      <li>กด <span className="text-emerald-700 font-medium">"เพิ่ม"</span> เพื่อยืนยัน</li>
                     </ol>
                   </div>
                 </div>
@@ -1330,11 +1587,11 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
         {/* --- VERIFY KU IDENTITY MODAL --- */}
         {showVerifyModal && (
-          <div className="absolute inset-0 bg-slate-950/90 z-50 flex flex-col justify-end backdrop-blur-md animate-in slide-in-from-bottom duration-300">
-            <div className="bg-[#121721] border-t border-slate-800 rounded-t-3xl p-6 space-y-4 max-h-[85vh] overflow-y-auto">
-              <div className="flex justify-between items-center border-b border-slate-800 pb-3">
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <BadgeCheck className="w-5 h-5 text-emerald-400" /> ยืนยันตัวตนนิสิต มก. (@ku.th)
+          <div className="absolute inset-0 bg-neutral-900/35 z-50 flex flex-col justify-end backdrop-blur-[2px] animate-fade-in">
+            <div className="bg-white border-t border-neutral-200/80 rounded-t-3xl p-6 space-y-4 max-h-[85vh] overflow-y-auto animate-sheet-up">
+              <div className="flex justify-between items-center border-b border-neutral-200/80 pb-3.5">
+                <h3 className="text-sm font-semibold tracking-tight text-neutral-900 flex items-center gap-2">
+                  <BadgeCheck className="w-5 h-5 text-emerald-600" /> ยืนยันตัวตนนิสิต มก. (@ku.th)
                 </h3>
                 <button
                   onClick={() => {
@@ -1342,17 +1599,17 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                     setVerifyStep('email');
                     setVerifyToast(null);
                   }}
-                  className="p-1 text-slate-400 hover:text-white"
+                  className="p-1.5 -mr-1.5 rounded-xl text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors duration-200"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
               {verifyToast && (
-                <div className={`p-3 rounded-xl text-xs text-center font-medium border transition-all ${
+                <div className={`p-3 rounded-xl text-xs text-center font-medium border animate-fade-in ${
                   verifyToast.type === 'error'
-                    ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                    ? 'bg-rose-50 border-rose-200/80 text-rose-700'
+                    : 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
                 }`}>
                   {verifyToast.msg}
                 </div>
@@ -1361,18 +1618,18 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
               {verifyStep === 'email' ? (
                 <form onSubmit={handleVerifyKuEmail} className="space-y-3.5">
                   <div className="space-y-1.5">
-                    <label className="text-xs text-slate-400 font-medium block">
+                    <label className="text-xs text-neutral-600 font-medium block">
                       กรอกอีเมลนิสิต มก. ของคุณ (@ku.th)
                     </label>
                     <div className="relative">
-                      <Mail className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-500" />
+                      <Mail className="absolute left-3.5 top-3.5 w-4 h-4 text-neutral-400" />
                       <input
                         type="email"
                         required
                         placeholder="first.last@ku.th"
                         value={verifyEmail}
                         onChange={(e) => setVerifyEmail(e.target.value)}
-                        className="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
+                        className="w-full pl-10 pr-4 py-3 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl text-xs text-neutral-900 placeholder-neutral-400 focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors duration-200"
                       />
                     </div>
                   </div>
@@ -1380,16 +1637,16 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                   <button
                     type="submit"
                     disabled={verifyLoading}
-                    className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs rounded-xl hover:opacity-90 active:scale-95 transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/15 disabled:opacity-50"
+                    className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl active:scale-[0.97] transition-all duration-150 ease-out flex items-center justify-center gap-2 disabled:opacity-50"
                   >
                     <span>{verifyLoading ? 'กำลังส่งรหัส...' : 'ส่งรหัส OTP เข้าอีเมล @ku.th'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
 
-                  <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 text-[11px] text-slate-400 flex items-start gap-2">
-                    <Mail className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="pt-1 text-[11px] text-neutral-500 flex items-start gap-2">
+                    <Mail className="w-4 h-4 text-neutral-400 shrink-0 mt-0.5" />
                     <p className="leading-relaxed">
-                      ระบบจะส่งรหัส OTP ไปที่กล่องข้อความอีเมล @ku.th ของคุณ หากไม่พบกรุณาตรวจสอบในโฟลเดอร์ <span className="text-amber-300 font-medium">Junk / Spam</span>
+                      ระบบจะส่งรหัส OTP ไปที่กล่องข้อความอีเมล @ku.th ของคุณ หากไม่พบกรุณาตรวจสอบในโฟลเดอร์ <span className="text-neutral-800 font-medium">Junk / Spam</span>
                     </p>
                   </div>
                 </form>
@@ -1397,15 +1654,15 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                 <form onSubmit={handleConfirmVerifyOtp} className="space-y-3.5">
                   <div className="space-y-1.5">
                     <div className="flex justify-between items-center">
-                      <label className="text-xs text-slate-400 font-medium">
+                      <label className="text-xs text-neutral-600 font-medium">
                         กรอกรหัส OTP 8 หลัก
                       </label>
-                      <span className="text-[10px] text-emerald-400 font-mono truncate max-w-[180px]">
+                      <span className="text-[11px] text-emerald-700 font-mono truncate max-w-[180px]">
                         {verifyEmail}
                       </span>
                     </div>
                     <div className="relative">
-                      <KeyRound className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-500" />
+                      <KeyRound className="absolute left-3.5 top-3.5 w-4 h-4 text-neutral-400" />
                       <input
                         type="text"
                         required
@@ -1413,7 +1670,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                         placeholder="12345678"
                         value={verifyOtp}
                         onChange={(e) => setVerifyOtp(e.target.value)}
-                        className="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-800 rounded-xl text-white text-center font-mono tracking-[0.3em] text-base focus:outline-none focus:border-emerald-500 transition"
+                        className="w-full pl-10 pr-4 py-3 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl text-neutral-900 text-center font-mono tracking-[0.3em] text-base focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors duration-200"
                       />
                     </div>
                   </div>
@@ -1421,7 +1678,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                   <button
                     type="submit"
                     disabled={verifyLoading}
-                    className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs rounded-xl hover:opacity-90 active:scale-95 transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/15 disabled:opacity-50"
+                    className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl active:scale-[0.97] transition-all duration-150 ease-out flex items-center justify-center gap-2 disabled:opacity-50"
                   >
                     <span>{verifyLoading ? 'กำลังตรวจสอบ...' : 'ยืนยันรหัส OTP'}</span>
                     <ArrowRight className="w-4 h-4" />
@@ -1430,7 +1687,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                   <button
                     type="button"
                     onClick={() => setVerifyStep('email')}
-                    className="w-full text-center text-xs text-slate-400 hover:text-white transition py-1"
+                    className="w-full text-center text-xs text-neutral-500 hover:text-neutral-900 transition-colors duration-200 py-1"
                   >
                     ย้อนกลับไปเปลี่ยนอีเมล
                   </button>
@@ -1442,25 +1699,23 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
         {/* --- MATCH MODAL --- */}
         {matchedUser && (
-          <div className="absolute inset-0 bg-slate-950/95 z-50 flex flex-col items-center justify-center p-6 text-center backdrop-blur-md">
-            <div className="w-20 h-20 rounded-full bg-gradient-to-tr from-rose-500 via-amber-400 to-emerald-400 p-0.5 shadow-2xl shadow-rose-500/30 mb-4 animate-bounce">
-              <div className="w-full h-full bg-slate-950 rounded-full flex items-center justify-center">
-                <Heart className="w-10 h-10 text-rose-500 fill-rose-500" />
-              </div>
+          <div className="absolute inset-0 bg-white/95 z-50 flex flex-col items-center justify-center p-6 text-center backdrop-blur-sm animate-fade-in">
+            <div className="w-16 h-16 rounded-full bg-emerald-50 border border-emerald-200/80 flex items-center justify-center mb-4 animate-fade-up">
+              <Heart className="w-8 h-8 text-emerald-600 fill-emerald-600" />
             </div>
-            <h1 className="text-3xl font-black bg-gradient-to-r from-rose-400 via-amber-300 to-emerald-400 bg-clip-text text-transparent">
+            <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">
               It&apos;s a Match!
             </h1>
-            <p className="text-xs text-slate-300 mt-2">
-              คุณและ <span className="font-bold text-amber-400">{matchedUser.display_name}</span> แมทช์กันแล้ว!
+            <p className="text-xs text-neutral-500 mt-1.5">
+              คุณและ <span className="font-semibold text-neutral-900">{matchedUser.display_name}</span> แมทช์กันแล้ว
             </p>
 
-            <div className="flex items-center justify-center gap-4 my-8">
-              <div className="w-20 h-20 rounded-2xl bg-slate-900 border-2 border-emerald-400 overflow-hidden shadow-xl">
+            <div className="flex items-center justify-center gap-4 my-8 animate-fade-up">
+              <div className="w-20 h-20 rounded-2xl bg-neutral-100 border border-neutral-200/80 overflow-hidden">
                 <img src={myProfile?.avatar_url || photos[0]} alt="" className="w-full h-full object-cover" />
               </div>
-              <PeanutLogo size="sm" className="animate-pulse" />
-              <div className="w-20 h-20 rounded-2xl bg-slate-900 border-2 border-rose-400 overflow-hidden shadow-xl">
+              <PeanutLogo size="sm" />
+              <div className="w-20 h-20 rounded-2xl bg-neutral-100 border border-neutral-200/80 overflow-hidden">
                 <img src={matchedUser.avatar_url || (matchedUser.photos && matchedUser.photos[0])} alt="" className="w-full h-full object-cover" />
               </div>
             </div>
@@ -1471,11 +1726,11 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                 setMatchedUser(null);
                 setTab('matches');
               }}
-              className="w-full py-3.5 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-emerald-500/20 mb-3"
+              className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-2xl active:scale-[0.97] transition-all duration-150 ease-out mb-2"
             >
-              ส่งข้อความทักทายเลย 💬
+              ส่งข้อความทักทายเลย
             </button>
-            <button onClick={() => setMatchedUser(null)} className="text-xs text-slate-400 hover:text-white py-2">
+            <button onClick={() => setMatchedUser(null)} className="text-xs text-neutral-500 hover:text-neutral-900 py-2 transition-colors duration-200">
               ไว้ทีหลัง
             </button>
           </div>
@@ -1483,27 +1738,27 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
         {/* --- SELECTED PROFILE DETAIL MODAL --- */}
         {selectedProfile && (
-          <div className="absolute inset-0 bg-slate-950/95 z-50 flex flex-col overflow-y-auto p-4 backdrop-blur-md">
+          <div className="absolute inset-0 bg-[#F7F9F8] z-50 flex flex-col overflow-y-auto p-4 animate-fade-up">
             <div className="flex justify-between items-center mb-3">
               <button 
                 onClick={() => setSelectedProfile(null)} 
-                className="text-xs text-slate-400 hover:text-white flex items-center gap-1 bg-slate-900 px-3 py-1.5 rounded-full border border-slate-800"
+                className="text-xs text-neutral-600 hover:text-neutral-900 flex items-center gap-1.5 bg-white px-3.5 py-2 rounded-full border border-neutral-200/80 active:scale-[0.97] transition-all duration-150"
               >
                 <ArrowLeft className="w-4 h-4" /> ย้อนกลับ
               </button>
 
               {selectedProfile.id !== session.user.id && (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <button
                     onClick={() => handleReportUser(selectedProfile)}
-                    className="p-1.5 text-amber-400 hover:bg-amber-500/10 rounded-full transition"
+                    className="p-2 text-neutral-500 hover:text-amber-700 hover:bg-amber-50 rounded-full border border-transparent hover:border-amber-200/80 transition-colors duration-200"
                     title="รายงานโปรไฟล์นี้"
                   >
                     <Flag className="w-4 h-4" />
                   </button>
                   <button
                     onClick={() => handleBlockUser(selectedProfile)}
-                    className="p-1.5 text-rose-400 hover:bg-rose-500/10 rounded-full transition"
+                    className="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 rounded-full border border-transparent hover:border-rose-200/80 transition-colors duration-200"
                     title="บล็อกโปรไฟล์นี้"
                   >
                     <ShieldAlert className="w-4 h-4" />
@@ -1512,8 +1767,8 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
               )}
             </div>
 
-            <div className="bg-[#121721] border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex-1 flex flex-col">
-              <div className="h-96 bg-slate-950 relative group shrink-0">
+            <div className="bg-white border border-neutral-200/80 rounded-3xl overflow-hidden flex-1 flex flex-col">
+              <div className="h-96 bg-neutral-100 relative group shrink-0">
                 {(() => {
                   const detailPhotos = getProfilePhotos(selectedProfile);
                   const activePhoto = detailPhotos[detailPhotoIndex] || detailPhotos[0];
@@ -1523,9 +1778,9 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                       {activePhoto ? (
                         <img src={activePhoto} alt="Profile" className="w-full h-full object-cover" />
                       ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center bg-slate-900 text-slate-600 gap-2">
-                          <User className="w-20 h-20" />
-                          <span className="text-xs text-slate-500">ไม่มีรูปภาพโปรไฟล์</span>
+                        <div className="w-full h-full flex flex-col items-center justify-center bg-neutral-100 text-neutral-400 gap-2">
+                          <User className="w-16 h-16" />
+                          <span className="text-xs text-neutral-500">ไม่มีรูปภาพโปรไฟล์</span>
                         </div>
                       )}
 
@@ -1534,7 +1789,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                           {detailPhotos.map((_: any, idx: number) => (
                             <div 
                               key={idx} 
-                              className={`h-1 rounded-full flex-1 transition-all ${idx === detailPhotoIndex ? 'bg-white shadow' : 'bg-white/30'}`} 
+                              className={`h-1 rounded-full flex-1 transition-all duration-200 ${idx === detailPhotoIndex ? 'bg-white' : 'bg-white/40'}`} 
                             />
                           ))}
                         </div>
@@ -1547,7 +1802,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                               e.stopPropagation();
                               setDetailPhotoIndex((prev) => (prev > 0 ? prev - 1 : detailPhotos.length - 1));
                             }} 
-                            className="absolute left-2 top-1/2 -translate-y-1/2 p-2 rounded-full bg-slate-950/60 text-white hover:bg-slate-950 transition z-10"
+                            className="absolute left-2.5 top-1/2 -translate-y-1/2 p-2 rounded-full bg-white/85 text-neutral-800 hover:bg-white transition-all duration-150 z-10"
                           >
                             <ChevronLeft className="w-5 h-5" />
                           </button>
@@ -1556,7 +1811,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                               e.stopPropagation();
                               setDetailPhotoIndex((prev) => (prev < detailPhotos.length - 1 ? prev + 1 : 0));
                             }} 
-                            className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-full bg-slate-950/60 text-white hover:bg-slate-950 transition z-10"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-2 rounded-full bg-white/85 text-neutral-800 hover:bg-white transition-all duration-150 z-10"
                           >
                             <ChevronRight className="w-5 h-5" />
                           </button>
@@ -1567,27 +1822,31 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                 })()}
               </div>
 
-              <div className="p-5 space-y-3 flex-1 overflow-y-auto">
-                <h2 className="text-xl font-black text-white flex items-center gap-2">
+              <div className="p-6 space-y-4 flex-1 overflow-y-auto">
+                <h2 className="text-xl font-semibold tracking-tight text-neutral-900 flex items-center gap-2 flex-wrap">
                   <span>{selectedProfile.display_name}</span>
-                  {selectedProfile.is_verified && <VerifiedBadge size="md" />}
-                  <span className="text-lg font-normal text-slate-300">{selectedProfile.age || 20}</span>
+                  <span className="text-lg font-normal text-neutral-400">{selectedProfile.age || 20}</span>
+                  <VerifiedBadge size="md" verified={!!selectedProfile.is_verified} />
                 </h2>
 
                 <div className="flex flex-wrap gap-2 text-xs">
-                  <span className="px-3 py-1 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-full flex items-center gap-1 font-medium">
-                    🎓 {selectedProfile.faculty || 'ไม่ระบุ'} {selectedProfile.year || 'ชั้นปีที่ 1'} ({selectedProfile.gender || 'ไม่ระบุ'})
+                  <span className="px-3 py-1 bg-[#F7F9F8] border border-neutral-200/80 text-neutral-700 rounded-full flex items-center gap-1 font-medium">
+                    {selectedProfile.faculty || 'ไม่ระบุ'} · {selectedProfile.year || 'ชั้นปีที่ 1'} · {selectedProfile.gender || 'ไม่ระบุ'}
                   </span>
-                  {selectedProfile.is_verified && (
-                    <span className="px-2.5 py-1 rounded-full bg-slate-900 border border-emerald-500/40 text-emerald-400 text-[10px] font-medium flex items-center gap-1">
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" /> ยืนยันนิสิต @ku.th
+                  {selectedProfile.is_verified ? (
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-[11px] font-medium flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> ยืนยันนิสิต @ku.th
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-full bg-neutral-100 border border-neutral-200/80 text-neutral-500 text-[11px] font-medium">
+                      ยังไม่ยืนยันอีเมล @ku.th
                     </span>
                   )}
                 </div>
 
-                <div className="pt-3 border-t border-slate-800/80">
-                  <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">เกี่ยวกับฉัน</h4>
-                  <p className="text-xs text-slate-300 leading-relaxed font-sans whitespace-pre-line">
+                <div className="pt-4 border-t border-neutral-200/80">
+                  <h4 className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider mb-1.5">เกี่ยวกับฉัน</h4>
+                  <p className="text-xs text-neutral-600 leading-relaxed font-sans whitespace-pre-line">
                     {selectedProfile.bio || 'ไม่ได้ระบุข้อความแนะนำตัว'}
                   </p>
                 </div>
@@ -1598,18 +1857,18 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
         {/* --- ACTIVE MATCH CHAT VIEW --- */}
         {activeChat ? (
-          <div className="h-full flex flex-col bg-slate-950 overflow-hidden">
-            <header className="px-4 py-3 bg-[#121721] border-b border-slate-800 flex items-center justify-between shrink-0 z-10">
+          <div className="h-full flex flex-col bg-[#F7F9F8] overflow-hidden animate-fade-in">
+            <header className="px-5 py-3.5 bg-white border-b border-neutral-200/80 flex items-center justify-between shrink-0 z-10">
               <div className="flex items-center gap-3 flex-1 min-w-0">
-                <button onClick={() => setActiveChat(null)} className="p-1 text-slate-400 hover:text-white shrink-0">
+                <button onClick={() => setActiveChat(null)} className="p-1.5 -ml-1.5 rounded-xl text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 transition-colors duration-200 shrink-0">
                   <ArrowLeft className="w-5 h-5" />
                 </button>
                 
                 <div 
                   onClick={() => handleOpenProfileDetail(activeChat)}
-                  className="flex items-center gap-3 cursor-pointer flex-1 min-w-0 hover:opacity-80 transition"
+                  className="flex items-center gap-3 cursor-pointer flex-1 min-w-0 hover:opacity-80 transition-opacity duration-200"
                 >
-                  <div className="w-9 h-9 rounded-full bg-slate-800 overflow-hidden border border-emerald-500/40 shrink-0">
+                  <div className="w-9 h-9 rounded-full bg-neutral-100 overflow-hidden border border-neutral-200/80 shrink-0">
                     <img 
                       src={getProfilePhotos(activeChat)[0] || activeChat.avatar_url} 
                       alt="" 
@@ -1617,26 +1876,33 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                     />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
-                      <span>{activeChat.display_name}</span>
-                      {activeChat.is_verified && <VerifiedBadge size="sm" />}
+                    <h3 className="text-xs font-semibold text-neutral-900 flex items-center gap-1.5 truncate">
+                      <span className="truncate">{activeChat.display_name}</span>
+                      <VerifiedBadge size="sm" verified={!!activeChat.is_verified} />
                     </h3>
-                    <span className="text-[10px] text-amber-400 truncate block">{activeChat.faculty}</span>
+                    <span className="text-[11px] text-neutral-500 truncate block">{activeChat.faculty}</span>
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-1">
                 <button
+                  onClick={() => handleUnmatchUser(activeChat)}
+                  className="p-2 text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 rounded-xl transition-colors duration-200"
+                  title="ยกเลิก Match"
+                >
+                  <UserMinus className="w-4 h-4" />
+                </button>
+                <button
                   onClick={() => handleReportUser(activeChat)}
-                  className="p-1.5 text-slate-400 hover:text-amber-400 rounded-lg transition"
+                  className="p-2 text-neutral-400 hover:text-amber-700 hover:bg-amber-50 rounded-xl transition-colors duration-200"
                   title="รายงานผู้ใช้"
                 >
                   <Flag className="w-4 h-4" />
                 </button>
                 <button
                   onClick={() => handleBlockUser(activeChat)}
-                  className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg transition"
+                  className="p-2 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors duration-200"
                   title="บล็อกผู้ใช้"
                 >
                   <ShieldAlert className="w-4 h-4" />
@@ -1644,7 +1910,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
               </div>
             </header>
 
-            <main className="flex-1 overflow-y-auto min-h-0 p-4 flex flex-col gap-2.5 font-sans text-xs bg-slate-950">
+            <main className="flex-1 overflow-y-auto min-h-0 p-5 flex flex-col gap-2.5 font-sans text-xs bg-[#F7F9F8]">
               {messages.map((m) => {
                 const isMe = m.sender_id === session.user.id;
                 const isVoice = m.content.startsWith('[VOICE]:');
@@ -1652,50 +1918,59 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                 const audioUrl = isVoice ? m.content.replace('[VOICE]:', '') : '';
                 const imageUrl = isImage ? m.content.replace('[IMAGE]:', '') : '';
 
-                return (
-                  <div key={m.id} className={`flex items-center gap-1.5 group ${isMe ? 'justify-end' : 'justify-start'}`}>
-                    {isMe && (
-                      <button
-                        onClick={() => handleUnsendMessage(m.id)}
-                        className="opacity-0 group-hover:opacity-100 p-1 text-slate-500 hover:text-rose-400 transition"
-                        title="ยกเลิกการส่งข้อความ (Unsend)"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                const timeLabel = m.created_at
+                  ? new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                  : '';
 
-                    <div className={`max-w-[80%] px-3.5 py-2.5 rounded-2xl text-xs relative ${
-                      isMe ? 'bg-emerald-500 text-slate-950 font-medium' : 'bg-slate-900 text-white border border-slate-800'
-                    }`}>
-                      {isVoice ? (
-                        <audio controls preload="metadata" playsInline src={audioUrl} className="h-8 max-w-[210px] my-0.5" />
-                      ) : isImage ? (
-                        <img src={imageUrl} alt="Chat Attachment" loading="lazy" className="rounded-xl max-w-full max-h-60 object-cover my-0.5 cursor-pointer hover:opacity-95" onClick={() => window.open(imageUrl, '_blank')} />
-                      ) : (
-                        <span className="break-all">{m.content}</span>
+                return (
+                  <div key={m.id} className={`flex flex-col gap-0.5 animate-fade-in ${isMe ? 'items-end' : 'items-start'}`}>
+                    <div className={`flex items-center gap-1.5 group w-full ${isMe ? 'justify-end' : 'justify-start'}`}>
+                      {isMe && (
+                        <button
+                          onClick={() => handleUnsendMessage(m.id)}
+                          className="opacity-0 group-hover:opacity-100 p-1 text-neutral-400 hover:text-rose-600 transition-all duration-150"
+                          title="ยกเลิกการส่งข้อความ (Unsend)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       )}
+
+                      <div className={`max-w-[80%] px-3.5 py-2.5 rounded-2xl text-xs relative ${
+                        isMe ? 'bg-emerald-600 text-white font-medium' : 'bg-white text-neutral-900 border border-neutral-200/80'
+                      }`}>
+                        {isVoice ? (
+                          <audio controls preload="metadata" playsInline src={audioUrl} className="h-8 max-w-[210px] my-0.5" />
+                        ) : isImage ? (
+                          <img src={imageUrl} alt="Chat Attachment" loading="lazy" className="rounded-xl max-w-full max-h-60 object-cover my-0.5 cursor-pointer hover:opacity-95 transition-opacity" onClick={() => window.open(imageUrl, '_blank')} />
+                        ) : (
+                          <span className="break-all leading-relaxed">{m.content}</span>
+                        )}
+                      </div>
                     </div>
+                    {timeLabel && (
+                      <span className="text-[10px] text-neutral-400 px-1 tabular-nums">{timeLabel}</span>
+                    )}
                   </div>
                 );
               })}
               <div ref={chatEndRef} />
             </main>
 
-            <form onSubmit={handleSendMessage} className="p-3 bg-[#121721] border-t border-slate-800 flex items-center gap-2 shrink-0 z-10">
+            <form onSubmit={handleSendMessage} className="p-3.5 bg-white border-t border-neutral-200/80 flex items-center gap-2 shrink-0 z-10">
               {isRecording ? (
-                <div className="flex-1 flex items-center justify-between bg-rose-500/10 border border-rose-500/40 rounded-xl px-4 py-2 text-xs text-rose-400 animate-pulse">
+                <div className="flex-1 flex items-center justify-between bg-rose-50 border border-rose-200/80 rounded-xl px-4 py-2 text-xs text-rose-700">
                   <span>กำลังอัดเสียง...</span>
-                  <button type="button" onClick={stopRecording} className="flex items-center gap-1 bg-rose-500 text-white font-bold px-3 py-1 rounded-lg text-[11px]">
-                    <Square className="w-3.5 h-3.5 fill-white" /> หยุดและส่ง
+                  <button type="button" onClick={stopRecording} className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold px-3 py-1.5 rounded-lg text-[11px] active:scale-[0.97] transition-all duration-150">
+                    <Square className="w-3 h-3 fill-white" /> หยุดและส่ง
                   </button>
                 </div>
               ) : uploadingAudio || uploadingChatImage ? (
-                <div className="flex-1 flex items-center justify-center gap-2 bg-slate-950 border border-slate-800 rounded-xl py-2.5 text-xs text-amber-400">
+                <div className="flex-1 flex items-center justify-center gap-2 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl py-2.5 text-xs text-emerald-700">
                   <Loader2 className="w-4 h-4 animate-spin" /> {uploadingChatImage ? 'กำลังอัปโหลดรูปภาพ...' : 'กำลังส่งเสียง...'}
                 </div>
               ) : (
                 <>
-                  <label className="w-9 h-9 rounded-xl bg-slate-950 border border-slate-800 text-slate-400 hover:text-emerald-400 flex items-center justify-center shrink-0 cursor-pointer transition">
+                  <label className="w-9 h-9 rounded-xl bg-[#F7F9F8] border border-neutral-200/80 text-neutral-500 hover:text-emerald-600 hover:border-emerald-200 flex items-center justify-center shrink-0 cursor-pointer active:scale-[0.97] transition-all duration-150">
                     <ImageIcon className="w-4 h-4" />
                     <input 
                       type="file" 
@@ -1706,7 +1981,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                     />
                   </label>
 
-                  <button type="button" onClick={startRecording} className="w-9 h-9 rounded-xl bg-slate-950 border border-slate-800 text-slate-400 hover:text-rose-400 flex items-center justify-center shrink-0">
+                  <button type="button" onClick={startRecording} className="w-9 h-9 rounded-xl bg-[#F7F9F8] border border-neutral-200/80 text-neutral-500 hover:text-rose-600 hover:border-rose-200 flex items-center justify-center shrink-0 active:scale-[0.97] transition-all duration-150">
                     <Mic className="w-4 h-4" />
                   </button>
 
@@ -1715,9 +1990,9 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                     placeholder="พิมพ์ข้อความ..."
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
-                    className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-500 font-sans"
+                    className="flex-1 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl px-3.5 py-2.5 text-xs text-neutral-900 placeholder-neutral-400 focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors duration-200 font-sans"
                   />
-                  <button type="submit" className="w-9 h-9 rounded-xl bg-emerald-500 text-slate-950 font-bold flex items-center justify-center shrink-0">
+                  <button type="submit" className="w-9 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center justify-center shrink-0 active:scale-[0.97] transition-all duration-150">
                     <Send className="w-4 h-4" />
                   </button>
                 </>
@@ -1731,16 +2006,16 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
               
               {/* TAB 1: DISCOVER */}
               {tab === 'discover' && (
-                <div className="p-3 sm:p-4 h-full flex flex-col justify-between min-h-0 overflow-hidden">
-                  <div className="flex justify-between items-center py-1 px-1 shrink-0">
+                <div className="p-4 sm:p-5 h-full flex flex-col justify-between min-h-0 overflow-hidden animate-fade-in">
+                  <div className="flex justify-between items-center pb-2 px-0.5 shrink-0">
                     <div className="flex items-center gap-2.5">
                       <PeanutLogo size="sm" />
                       <div>
-                        <h1 className="text-sm font-black text-white leading-tight">
+                        <h1 className="text-sm font-semibold tracking-tight text-neutral-900 leading-tight">
                           Peanuts KU KPS
                         </h1>
-                        <p className="text-[10px] text-emerald-400 font-medium flex items-center gap-1">
-                          <ShieldCheck className="w-3 h-3 text-emerald-400" /> นิสิต ม.เกษตร กำแพงแสน
+                        <p className="text-[11px] text-neutral-500 font-medium flex items-center gap-1">
+                          <ShieldCheck className="w-3 h-3 text-emerald-600" /> นิสิต ม.เกษตร กำแพงแสน
                         </p>
                       </div>
                     </div>
@@ -1749,15 +2024,15 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                       <button 
                         onClick={() => fetchDiscoverProfiles(interestedIn)} 
                         disabled={isRefreshingDiscover}
-                        className="w-9 h-9 rounded-full bg-[#121721] border border-slate-800 text-slate-300 hover:text-white flex items-center justify-center transition active:scale-90"
+                        className="w-9 h-9 rounded-full bg-white border border-neutral-200/80 text-neutral-600 hover:text-neutral-900 hover:bg-neutral-50 flex items-center justify-center active:scale-[0.97] transition-all duration-150"
                         title="รีเฟรช / สุ่มโปรไฟล์ใหม่"
                       >
-                        <RefreshCw className={`w-4 h-4 ${isRefreshingDiscover ? 'animate-spin text-amber-400' : ''}`} />
+                        <RefreshCw className={`w-4 h-4 ${isRefreshingDiscover ? 'animate-spin text-emerald-600' : ''}`} />
                       </button>
 
                       <button 
                         onClick={() => setShowFilterModal(true)} 
-                        className="w-9 h-9 rounded-full bg-[#121721] border border-slate-800 text-slate-300 hover:text-white flex items-center justify-center transition"
+                        className="w-9 h-9 rounded-full bg-white border border-neutral-200/80 text-neutral-600 hover:text-neutral-900 hover:bg-neutral-50 flex items-center justify-center active:scale-[0.97] transition-all duration-150"
                         title="ตัวกรอง"
                       >
                         <SlidersHorizontal className="w-4 h-4" />
@@ -1766,29 +2041,42 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                   </div>
 
                   {!myProfile?.is_profile_completed ? (
-                    <div className="flex-1 my-2 bg-[#121721] border border-slate-800/80 rounded-3xl flex flex-col items-center justify-center p-6 text-center space-y-3">
-                      <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 mx-auto shadow-lg shadow-amber-500/10">
-                        <User className="w-8 h-8" />
+                    <div className="flex-1 my-2 bg-white border border-neutral-200/80 rounded-3xl flex flex-col items-center justify-center p-6 text-center space-y-3 animate-fade-up">
+                      <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-emerald-600 mx-auto">
+                        <User className="w-7 h-7" />
                       </div>
-                      <h3 className="text-base font-bold text-white">ตั้งค่าโปรไฟล์เพื่อเริ่มปัดหาคู่</h3>
-                      <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
-                        คุณต้องอัปโหลดรูปภาพและกด <span className="text-emerald-400 font-semibold">"บันทึกการเปลี่ยนแปลง"</span> ก่อน โปรไฟล์ของคุณจึงจะแสดงในหน้าค้นหานี้
+                      <h3 className="text-base font-semibold tracking-tight text-neutral-900">ตั้งค่าโปรไฟล์เพื่อเริ่มปัดหาคู่</h3>
+                      <p className="text-xs text-neutral-500 max-w-xs leading-relaxed">
+                        อัปโหลดรูปภาพและกด <span className="text-emerald-700 font-medium">"บันทึกการเปลี่ยนแปลง"</span> ก่อน โปรไฟล์ของคุณจึงจะแสดงในหน้าค้นหานี้
                       </p>
                       <button
                         onClick={() => setTab('profile')}
-                        className="mt-2 px-5 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-emerald-500/20 active:scale-95 transition flex items-center gap-1.5"
+                        className="mt-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl active:scale-[0.97] transition-all duration-150 flex items-center gap-1.5"
                       >
                         <User className="w-4 h-4" /> ไปหน้าแก้ไขโปรไฟล์
                       </button>
                     </div>
                   ) : profiles.length > 0 && currentIndex < profiles.length ? (
-                    <div className="flex-1 my-2 bg-[#121721] border border-slate-800/80 rounded-[28px] overflow-hidden shadow-2xl flex flex-col relative min-h-0">
-                      <div className={`flex-1 bg-slate-950 relative group min-h-0 transition-all duration-300 ease-out transform ${
-                        swipeDirection === 'like' ? 'translate-x-[120%] rotate-12 opacity-0' :
-                        swipeDirection === 'pass' ? '-translate-x-[120%] -rotate-12 opacity-0' :
-                        swipeDirection === 'superlike' ? '-translate-y-[120%] scale-95 opacity-0' :
-                        swipeDirection === 'rewind' ? 'animate-in zoom-in-95 duration-300' : ''
-                      }`}>
+                    <div className="flex-1 my-2 bg-white border border-neutral-200/80 rounded-[28px] overflow-hidden flex flex-col relative min-h-0 animate-fade-up">
+                      <div
+                        onTouchStart={handleCardTouchStart}
+                        onTouchMove={handleCardTouchMove}
+                        onTouchEnd={handleCardTouchEnd}
+                        style={
+                          !swipeDirection && dragOffsetX !== 0
+                            ? {
+                                transform: `translateX(${dragOffsetX}px) rotate(${dragOffsetX * 0.04}deg)`,
+                                transition: 'none'
+                              }
+                            : undefined
+                        }
+                        className={`flex-1 bg-neutral-100 relative group min-h-0 touch-pan-y transition-all duration-300 ease-out transform ${
+                          swipeDirection === 'like' ? 'translate-x-[120%] rotate-12 opacity-0' :
+                          swipeDirection === 'pass' ? '-translate-x-[120%] -rotate-12 opacity-0' :
+                          swipeDirection === 'superlike' ? '-translate-y-[120%] scale-95 opacity-0' :
+                          swipeDirection === 'rewind' ? 'animate-fade-up' : ''
+                        }`}
+                      >
                         {(() => {
                           const currentCard = profiles[currentIndex];
                           const cardPhotos = getProfilePhotos(currentCard);
@@ -1800,50 +2088,54 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                                 {activePhoto ? (
                                   <img src={activePhoto} alt="Profile" className="w-full h-full object-cover" />
                                 ) : (
-                                  <div className="w-full h-full flex items-center justify-center bg-slate-900">
-                                    <User className="w-24 h-24 text-slate-700" />
+                                  <div className="w-full h-full flex items-center justify-center bg-neutral-100">
+                                    <User className="w-20 h-20 text-neutral-300" />
                                   </div>
                                 )}
                               </div>
 
-                              {currentCard.is_verified && (
-                                <div className="absolute top-3 left-3 z-10 pointer-events-none">
-                                  <span className="px-2.5 py-1 rounded-full bg-slate-950/70 border border-emerald-500/40 text-emerald-400 text-[10px] font-medium flex items-center gap-1 backdrop-blur-md">
-                                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" /> ยืนยันนิสิต @ku.th
+                              <div className="absolute top-3.5 left-3.5 z-10 pointer-events-none">
+                                {currentCard.is_verified ? (
+                                  <span className="px-2.5 py-1 rounded-full bg-emerald-50/95 border border-emerald-200/80 text-emerald-700 text-[10px] font-semibold flex items-center gap-1 backdrop-blur-sm">
+                                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> ยืนยันนิสิต @ku.th
                                   </span>
-                                </div>
-                              )}
+                                ) : (
+                                  <span className="px-2.5 py-1 rounded-full bg-neutral-100/95 border border-neutral-200/80 text-neutral-500 text-[10px] font-medium flex items-center backdrop-blur-sm">
+                                    non verified
+                                  </span>
+                                )}
+                              </div>
 
-                              {swipeDirection === 'like' && (
-                                <div className="absolute top-8 left-6 z-30 border-4 border-emerald-400 text-emerald-400 text-2xl font-black px-4 py-1 rounded-xl -rotate-12 uppercase tracking-wider backdrop-blur-sm bg-emerald-500/10 animate-in zoom-in-50 duration-150">
+                              {(swipeDirection === 'like' || dragOffsetX > 45) && (
+                                <div className="absolute top-8 left-6 z-30 border-2 border-emerald-600 text-emerald-700 text-lg font-semibold px-4 py-1 rounded-xl -rotate-6 uppercase tracking-wider bg-white/90 animate-fade-in">
                                   LIKE
                                 </div>
                               )}
-                              {swipeDirection === 'pass' && (
-                                <div className="absolute top-8 right-6 z-30 border-4 border-rose-500 text-rose-500 text-2xl font-black px-4 py-1 rounded-xl rotate-12 uppercase tracking-wider backdrop-blur-sm bg-rose-500/10 animate-in zoom-in-50 duration-150">
+                              {(swipeDirection === 'pass' || dragOffsetX < -45) && (
+                                <div className="absolute top-8 right-6 z-30 border-2 border-rose-500 text-rose-600 text-lg font-semibold px-4 py-1 rounded-xl rotate-6 uppercase tracking-wider bg-white/90 animate-fade-in">
                                   NOPE
                                 </div>
                               )}
                               {swipeDirection === 'superlike' && (
-                                <div className="absolute bottom-24 inset-x-0 mx-auto w-max z-30 border-4 border-sky-400 text-sky-400 text-2xl font-black px-5 py-1 rounded-xl uppercase tracking-wider backdrop-blur-sm bg-sky-500/10 animate-in zoom-in-50 duration-150">
+                                <div className="absolute bottom-28 inset-x-0 mx-auto w-max z-30 border-2 border-emerald-600 text-emerald-700 text-lg font-semibold px-5 py-1 rounded-xl uppercase tracking-wider bg-white/90 animate-fade-in">
                                   SUPER LIKE
                                 </div>
                               )}
 
                               {cardPhotos.length > 1 && (
-                                <div className="absolute top-3 inset-x-0 flex justify-center gap-1.5 z-10 px-24">
+                                <div className="absolute top-3.5 inset-x-0 flex justify-center gap-1.5 z-10 px-24">
                                   {cardPhotos.map((_: any, idx: number) => (
-                                    <div key={idx} className={`h-1 rounded-full flex-1 transition-all ${idx === cardPhotoIndex ? 'bg-white shadow' : 'bg-white/30'}`} />
+                                    <div key={idx} className={`h-1 rounded-full flex-1 transition-all duration-200 ${idx === cardPhotoIndex ? 'bg-white' : 'bg-white/45'}`} />
                                   ))}
                                 </div>
                               )}
 
                               {cardPhotos.length > 1 && (
                                 <>
-                                  <button onClick={() => setCardPhotoIndex((prev) => (prev > 0 ? prev - 1 : cardPhotos.length - 1))} className="absolute left-2 top-1/2 -translate-y-1/2 p-2 rounded-full bg-slate-950/40 text-white opacity-0 group-hover:opacity-100 transition z-10">
+                                  <button onClick={() => setCardPhotoIndex((prev) => (prev > 0 ? prev - 1 : cardPhotos.length - 1))} className="absolute left-2.5 top-1/2 -translate-y-1/2 p-2 rounded-full bg-white/80 text-neutral-800 opacity-0 group-hover:opacity-100 transition-all duration-150 z-10">
                                     <ChevronLeft className="w-5 h-5" />
                                   </button>
-                                  <button onClick={() => setCardPhotoIndex((prev) => (prev < cardPhotos.length - 1 ? prev + 1 : 0))} className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-full bg-slate-950/40 text-white opacity-0 group-hover:opacity-100 transition z-10">
+                                  <button onClick={() => setCardPhotoIndex((prev) => (prev < cardPhotos.length - 1 ? prev + 1 : 0))} className="absolute right-2.5 top-1/2 -translate-y-1/2 p-2 rounded-full bg-white/80 text-neutral-800 opacity-0 group-hover:opacity-100 transition-all duration-150 z-10">
                                     <ChevronRight className="w-5 h-5" />
                                   </button>
                                 </>
@@ -1854,29 +2146,29 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
                         <div 
                           onClick={() => handleOpenProfileDetail(profiles[currentIndex])} 
-                          className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-[#0b0e14] via-[#0b0e14]/80 to-transparent p-4 pb-3 cursor-pointer space-y-1 z-20 hover:opacity-90 transition"
+                          className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/70 via-black/35 to-transparent p-5 pb-4 cursor-pointer space-y-1 z-20 hover:opacity-95 transition-opacity duration-200"
                         >
-                          <h2 className="text-xl font-black text-white flex items-center gap-2 drop-shadow">
+                          <h2 className="text-xl font-semibold tracking-tight text-white flex items-center gap-2 flex-wrap">
                             <span>{profiles[currentIndex].display_name}</span>
-                            {profiles[currentIndex].is_verified && <VerifiedBadge size="md" />}
-                            <span className="text-lg font-normal text-slate-300">{profiles[currentIndex].age || 20}</span>
+                            <span className="text-lg font-normal text-white/85">{profiles[currentIndex].age || 20}</span>
+                            <VerifiedBadge size="md" verified={!!profiles[currentIndex].is_verified} />
                           </h2>
 
-                          <p className="text-[11px] text-emerald-400 font-medium flex items-center gap-1.5">
-                            🎓 {profiles[currentIndex].faculty} {profiles[currentIndex].year} ({profiles[currentIndex].gender || 'ไม่ระบุ'})
+                          <p className="text-[11px] text-white/90 font-medium">
+                            {profiles[currentIndex].faculty} · {profiles[currentIndex].year} · {profiles[currentIndex].gender || 'ไม่ระบุ'}
                           </p>
 
-                          <p className="text-xs text-slate-300 line-clamp-2 pt-0.5 font-sans leading-snug">
+                          <p className="text-xs text-white/80 line-clamp-2 pt-0.5 font-sans leading-snug">
                             {profiles[currentIndex].bio || 'ไม่มีข้อความแนะนำตัว'}
                           </p>
                         </div>
                       </div>
 
-                      <div className="py-3 px-6 bg-[#0b0e14] flex justify-center items-center gap-4 border-t border-slate-900 shrink-0 z-20">
+                      <div className="py-3.5 px-6 bg-white flex justify-center items-center gap-4 border-t border-neutral-200/80 shrink-0 z-20">
                         <button 
                           onClick={onRewindClick}
                           disabled={historyStack.length === 0 || isAnimating}
-                          className="w-11 h-11 rounded-full bg-[#121721] border border-slate-800 text-slate-400 hover:text-amber-400 flex items-center justify-center active:scale-90 transition disabled:opacity-30"
+                          className="w-11 h-11 rounded-full bg-[#F7F9F8] border border-neutral-200/80 text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 flex items-center justify-center active:scale-[0.97] transition-all duration-150 disabled:opacity-35"
                           title="ย้อนกลับ"
                         >
                           <RotateCcw className="w-4 h-4" />
@@ -1885,7 +2177,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                         <button 
                           onClick={onPassClick} 
                           disabled={isAnimating}
-                          className="w-14 h-14 rounded-full bg-[#121721] border border-rose-500/30 text-rose-400 flex items-center justify-center hover:bg-rose-500/10 active:scale-90 transition shadow-lg"
+                          className="w-14 h-14 rounded-full bg-white border border-neutral-200/80 text-rose-500 hover:bg-rose-50 hover:border-rose-200 flex items-center justify-center active:scale-[0.97] transition-all duration-150"
                           title="ข้าม"
                         >
                           <X className="w-6 h-6" />
@@ -1894,35 +2186,45 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                         <button 
                           onClick={() => onLikeClick(true)} 
                           disabled={isAnimating}
-                          className="w-11 h-11 rounded-full bg-[#121721] border border-sky-500/40 text-sky-400 flex items-center justify-center hover:bg-sky-500/10 active:scale-90 transition shadow-lg"
+                          className="w-11 h-11 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-600 hover:bg-emerald-100 flex items-center justify-center active:scale-[0.97] transition-all duration-150"
                           title="Super Like!"
                         >
-                          <Star className="w-5 h-5 fill-sky-400" />
+                          <Star className="w-5 h-5 fill-emerald-600" />
                         </button>
 
                         <button 
                           onClick={() => onLikeClick(false)} 
                           disabled={isAnimating}
-                          className="w-14 h-14 rounded-full bg-teal-400 text-slate-950 flex items-center justify-center hover:bg-teal-300 active:scale-90 transition shadow-xl shadow-teal-400/20"
+                          className="w-14 h-14 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center active:scale-[0.97] transition-all duration-150"
                           title="ถูกใจ"
                         >
-                          <Heart className="w-7 h-7 fill-slate-950" />
+                          <Heart className="w-6 h-6 fill-white" />
                         </button>
                       </div>
                     </div>
                   ) : (
-                    <div className="flex-1 my-2 bg-[#121721] border border-slate-800/80 rounded-3xl flex flex-col items-center justify-center p-6 text-center">
-                      <Sparkles className="w-12 h-12 text-slate-600 mb-3" />
-                      <p className="text-sm font-bold text-slate-300">ไม่มีโปรไฟล์เพิ่มเติมในขณะนี้</p>
-                      <p className="text-xs text-slate-500 mt-1 mb-4">ลองกดรีเฟรชหรือเปลี่ยนตัวกรอง "อยากปัดเจอเพศไหน" เพื่อค้นหาใหม่ดูครับ</p>
-                      <button 
-                        onClick={() => fetchDiscoverProfiles(interestedIn)}
-                        disabled={isRefreshingDiscover}
-                        className="px-4 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs font-bold text-slate-300 hover:text-white flex items-center gap-2 transition"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingDiscover ? 'animate-spin text-amber-400' : ''}`} />
-                        โหลดโปรไฟล์ใหม่
-                      </button>
+                    <div className="flex-1 my-2 bg-white border border-neutral-200/80 rounded-3xl flex flex-col items-center justify-center p-6 text-center animate-fade-up">
+                      <Sparkles className="w-10 h-10 text-emerald-600 mb-3" />
+                      <p className="text-sm font-semibold tracking-tight text-neutral-900">ไม่มีโปรไฟล์เพิ่มเติมในขณะนี้</p>
+                      <p className="text-xs text-neutral-500 mt-1 mb-5 max-w-xs leading-relaxed">ลองกดรีเฟรชหรือเปลี่ยนตัวกรอง "อยากปัดเจอเพศไหน" เพื่อค้นหาใหม่</p>
+                      <div className="flex flex-col items-center gap-2 w-full max-w-[220px]">
+                        <button 
+                          onClick={() => fetchDiscoverProfiles(interestedIn)}
+                          disabled={isRefreshingDiscover}
+                          className="w-full px-4 py-2.5 bg-white border border-neutral-200/80 rounded-xl text-xs font-medium text-neutral-700 hover:bg-neutral-50 hover:text-neutral-900 flex items-center justify-center gap-2 active:scale-[0.97] transition-all duration-150"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingDiscover ? 'animate-spin text-emerald-600' : ''}`} />
+                          โหลดโปรไฟล์ใหม่
+                        </button>
+                        <button
+                          onClick={handleResetPasses}
+                          disabled={isRefreshingDiscover}
+                          className="w-full px-4 py-2.5 bg-emerald-50 border border-emerald-200/80 rounded-xl text-xs font-medium text-emerald-700 hover:bg-emerald-100/70 flex items-center justify-center gap-2 active:scale-[0.97] transition-all duration-150"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          รีเซ็ตคนที่เคยปัดข้าม
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1930,39 +2232,39 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
               {/* TAB 2: MATCHES */}
               {tab === 'matches' && (
-                <div className="p-4 h-full flex flex-col">
-                  <div className="flex justify-between items-center mb-3">
-                    <h2 className="text-base font-bold text-white flex items-center gap-2">
-                      <MessageSquare className="w-5 h-5 text-emerald-400" /> คู่ Match ของคุณ ({matches.length})
+                <div className="p-5 h-full flex flex-col animate-fade-up">
+                  <div className="flex justify-between items-center mb-4">
+                    <h2 className="text-base font-semibold tracking-tight text-neutral-900 flex items-center gap-2">
+                      <MessageSquare className="w-5 h-5 text-emerald-600" /> คู่ Match ({matches.length})
                     </h2>
                     
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => fetchMatches()}
                         disabled={isRefreshingMatches}
-                        className="w-8 h-8 rounded-full bg-[#121721] border border-slate-800 text-slate-300 hover:text-white flex items-center justify-center transition active:scale-90"
+                        className="w-8 h-8 rounded-full bg-white border border-neutral-200/80 text-neutral-600 hover:text-neutral-900 hover:bg-neutral-50 flex items-center justify-center active:scale-[0.97] transition-all duration-150"
                         title="รีเฟรชรายการคู่ Match"
                       >
-                        <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingMatches ? 'animate-spin text-amber-400' : ''}`} />
+                        <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingMatches ? 'animate-spin text-emerald-600' : ''}`} />
                       </button>
 
                       <button
                         onClick={handleTogglePushNotification}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition shadow-md ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium border active:scale-[0.97] transition-all duration-150 ${
                           isPushSubscribed 
-                            ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400' 
-                            : 'bg-[#121721] border-slate-800 text-slate-400 hover:text-white'
+                            ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700' 
+                            : 'bg-white border-neutral-200/80 text-neutral-500 hover:text-neutral-900'
                         }`}
                         title={isPushSubscribed ? "คลิกเพื่อปิดการแจ้งเตือน" : "คลิกเพื่อเปิดการแจ้งเตือน"}
                       >
                         {isPushSubscribed ? (
                           <>
-                            <Bell className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
+                            <Bell className="w-3.5 h-3.5 text-emerald-600" />
                             <span>เปิดแจ้งเตือนแล้ว</span>
                           </>
                         ) : (
                           <>
-                            <BellOff className="w-3.5 h-3.5 text-slate-400" />
+                            <BellOff className="w-3.5 h-3.5 text-neutral-400" />
                             <span>ปิดแจ้งเตือนอยู่</span>
                           </>
                         )}
@@ -1978,13 +2280,13 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                         return (
                           <div 
                             key={m.id} 
-                            className={`p-3 bg-[#121721] border rounded-2xl flex items-center gap-3 transition ${
-                              unreadCount > 0 ? 'border-amber-500/80 bg-amber-500/5' : 'border-slate-800 hover:border-emerald-500/40'
+                            className={`p-3.5 bg-white border rounded-2xl flex items-center gap-3 active:scale-[0.99] transition-all duration-150 ${
+                              unreadCount > 0 ? 'border-emerald-300 bg-emerald-50/40' : 'border-neutral-200/80 hover:border-neutral-300'
                             }`}
                           >
                             <div 
                               onClick={() => handleOpenProfileDetail(m)} 
-                              className="w-12 h-12 rounded-full bg-slate-800 overflow-hidden shrink-0 border border-emerald-500/30 cursor-pointer hover:opacity-80 transition relative group"
+                              className="w-12 h-12 rounded-full bg-neutral-100 overflow-hidden shrink-0 border border-neutral-200/80 cursor-pointer hover:opacity-85 transition-opacity duration-200 relative group"
                               title="คลิกดูโปรไฟล์"
                             >
                               <img src={getProfilePhotos(m)[0] || m.avatar_url} alt="" loading="lazy" className="w-full h-full object-cover" />
@@ -1994,29 +2296,29 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                               onClick={() => handleOpenChat(m)} 
                               className="flex-1 min-w-0 cursor-pointer"
                             >
-                              <div className="flex justify-between items-center">
-                                <h3 className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
-                                  <span>{m.display_name}</span>
-                                  {m.is_verified && <VerifiedBadge size="sm" />}
+                              <div className="flex justify-between items-center gap-2">
+                                <h3 className="text-xs font-semibold text-neutral-900 flex items-center gap-1.5 truncate">
+                                  <span className="truncate">{m.display_name}</span>
+                                  <VerifiedBadge size="sm" verified={!!m.is_verified} />
                                   {unreadCount > 0 && (
-                                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" />
                                   )}
                                 </h3>
-                                <span className="text-[10px] text-amber-400 shrink-0">{m.faculty}</span>
+                                <span className="text-[10px] text-neutral-400 shrink-0 truncate max-w-[110px]">{m.faculty}</span>
                               </div>
-                              <p className={`text-[11px] mt-0.5 truncate ${unreadCount > 0 ? 'text-amber-300 font-bold' : 'text-slate-400'}`}>
+                              <p className={`text-[11px] mt-0.5 truncate ${unreadCount > 0 ? 'text-emerald-700 font-medium' : 'text-neutral-500'}`}>
                                 {m.lastMessage}
                               </p>
                             </div>
 
                             {unreadCount > 0 ? (
-                              <span className="w-5 h-5 rounded-full bg-amber-500 text-slate-950 font-black text-[10px] flex items-center justify-center shrink-0 shadow-lg shadow-amber-500/20">
+                              <span className="w-5 h-5 rounded-full bg-emerald-600 text-white font-semibold text-[10px] flex items-center justify-center shrink-0">
                                 {unreadCount}
                               </span>
                             ) : (
                               <button
                                 onClick={() => handleOpenProfileDetail(m)}
-                                className="p-2 text-slate-400 hover:text-emerald-400 rounded-xl hover:bg-slate-900 transition shrink-0"
+                                className="p-2 text-neutral-400 hover:text-emerald-600 rounded-xl hover:bg-neutral-50 transition-colors duration-200 shrink-0"
                                 title="ดูโปรไฟล์"
                               >
                                 <User className="w-4 h-4" />
@@ -2027,9 +2329,9 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                       })}
                     </div>
                   ) : (
-                    <div className="flex-1 flex flex-col items-center justify-center text-xs text-slate-500 gap-2 py-16">
-                      <Heart className="w-8 h-8 text-slate-700" />
-                      <span>ยังไม่มีคู่ Match ในขณะนี้ ลองปัดการ์ดเพิ่มดูนะ!</span>
+                    <div className="flex-1 flex flex-col items-center justify-center text-xs text-neutral-500 gap-2 py-16">
+                      <Heart className="w-8 h-8 text-neutral-300" />
+                      <span>ยังไม่มีคู่ Match ในขณะนี้ ลองปัดการ์ดเพิ่มดูนะ</span>
                     </div>
                   )}
                 </div>
@@ -2037,32 +2339,32 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
               {/* TAB 3: PROFILE FORM & BLOCKED USERS */}
               {tab === 'profile' && (
-                <div className="p-5 space-y-5">
-                  <div className="flex justify-between items-center">
-                    <h2 className="text-base font-bold text-white flex items-center gap-2">
-                      <User className="w-5 h-5 text-emerald-400" /> โปรไฟล์ของฉัน
+                <div className="p-5 space-y-5 animate-fade-up">
+                  <div className="flex justify-between items-center gap-2">
+                    <h2 className="text-base font-semibold tracking-tight text-neutral-900 flex items-center gap-2">
+                      <User className="w-5 h-5 text-emerald-600" /> โปรไฟล์ของฉัน
                     </h2>
                     {myProfile?.is_verified ? (
-                      <span className="text-[10px] bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 px-2.5 py-1 rounded-full flex items-center gap-1 font-medium">
-                        <ShieldCheck className="w-3 h-3 text-emerald-400" /> นิสิตยืนยันตัวตนแล้ว
+                      <span className="text-[11px] bg-emerald-50 border border-emerald-200/80 text-emerald-700 px-2.5 py-1 rounded-full flex items-center gap-1 font-medium shrink-0">
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> ยืนยันตัวตนแล้ว
                       </span>
                     ) : (
-                      <span className="text-[10px] bg-slate-800/80 border border-slate-700 text-slate-400 px-2.5 py-1 rounded-full flex items-center gap-1 font-medium">
-                        ยังไม่ยืนยันตัวตนนิสิต มก.
+                      <span className="text-[11px] bg-neutral-100 border border-neutral-200/80 text-neutral-500 px-2.5 py-1 rounded-full flex items-center gap-1 font-medium shrink-0">
+                        ยังไม่ยืนยันนิสิต มก.
                       </span>
                     )}
                   </div>
 
                   {/* กล่องสำหรับยืนยันตัวตนนิสิต @ku.th (สำหรับคนที่สมัครด้วยอีเมลทั่วไป หรือยังไม่ verified) */}
                   {!myProfile?.is_verified ? (
-                    <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-950/40 via-slate-900 to-teal-950/40 border border-emerald-500/30 space-y-2.5 shadow-lg">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
+                    <div className="p-5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 space-y-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-xl bg-white border border-emerald-200/80 flex items-center justify-center text-emerald-600 shrink-0">
                           <BadgeCheck className="w-5 h-5" />
                         </div>
                         <div>
-                          <h4 className="text-xs font-bold text-white">ยืนยันตัวตนนิสิต มก. (@ku.th)</h4>
-                          <p className="text-[10px] text-slate-400">รับป้าย Verified สีเขียว และแสดงในการ์ด/แชท</p>
+                          <h4 className="text-xs font-semibold text-neutral-900">ยืนยันตัวตนนิสิต มก. (@ku.th)</h4>
+                          <p className="text-[11px] text-neutral-500">รับป้าย Verified สีเขียว แสดงในการ์ดและแชท</p>
                         </div>
                       </div>
                       <button
@@ -2074,45 +2376,43 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                           setVerifyToast(null);
                           setShowVerifyModal(true);
                         }}
-                        className="w-full py-2.5 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs rounded-xl hover:opacity-90 active:scale-95 transition flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/10"
+                        className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl active:scale-[0.97] transition-all duration-150 flex items-center justify-center gap-1.5"
                       >
                         <ShieldCheck className="w-4 h-4" />
-                        <span>ยืนยันตัวตนด้วยอีเมล @ku.th ตอนนี้</span>
+                        <span>ยืนยันตัวตนด้วยอีเมล @ku.th</span>
                       </button>
                     </div>
                   ) : (
-                    <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2">
-                        <BadgeCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <span className="text-emerald-300 text-[11px] font-medium">
-                          ยืนยันตัวตนนิสิตเรียบร้อยแล้ว {myProfile?.ku_email ? `(${myProfile.ku_email})` : ''}
-                        </span>
-                      </div>
+                    <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200/80 flex items-center gap-2 text-xs">
+                      <BadgeCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="text-emerald-700 text-[11px] font-medium">
+                        ยืนยันตัวตนนิสิตเรียบร้อยแล้ว {myProfile?.ku_email ? `(${myProfile.ku_email})` : ''}
+                      </span>
                     </div>
                   )}
 
-                  <div className="bg-[#121721] border border-slate-800 rounded-2xl p-4 space-y-3">
-                    <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
-                      รูปโปรไฟล์ของคุณ (ต้องมีอย่างน้อย 1 รูป, สูงสุด 3 รูป)
+                  <div className="bg-white border border-neutral-200/80 rounded-2xl p-5 space-y-3">
+                    <label className="text-xs font-semibold text-neutral-900 block">
+                      รูปโปรไฟล์ของคุณ <span className="font-normal text-neutral-400">(อย่างน้อย 1 รูป, สูงสุด 3 รูป)</span>
                     </label>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-3 gap-2.5">
                       {photos.map((photoUrl, idx) => (
-                        <div key={idx} className="aspect-[3/4] bg-slate-950 border border-slate-800 rounded-xl relative overflow-hidden flex flex-col items-center justify-center group">
+                        <div key={idx} className="aspect-[3/4] bg-[#F7F9F8] border border-neutral-200/80 rounded-xl relative overflow-hidden flex flex-col items-center justify-center group">
                           {photoUrl ? (
                             <>
                               <img src={photoUrl} alt="" className="w-full h-full object-cover" />
-                              <button type="button" onClick={() => handleRemovePhoto(idx)} className="absolute top-1 right-1 p-1 rounded-lg bg-rose-500/80 text-white opacity-0 group-hover:opacity-100 transition">
+                              <button type="button" onClick={() => handleRemovePhoto(idx)} className="absolute top-1.5 right-1.5 p-1.5 rounded-lg bg-white/90 text-rose-600 border border-neutral-200/80 opacity-0 group-hover:opacity-100 transition-all duration-150">
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </>
                           ) : (
-                            <label className="cursor-pointer w-full h-full flex flex-col items-center justify-center text-slate-500 hover:text-emerald-400 transition">
+                            <label className="cursor-pointer w-full h-full flex flex-col items-center justify-center text-neutral-400 hover:text-emerald-600 transition-colors duration-200">
                               {uploadingSlot === idx ? (
-                                <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+                                <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
                               ) : (
                                 <>
-                                  <Plus className="w-6 h-6 mb-1" />
-                                  <span className="text-[10px]">เพิ่มรูป {idx + 1}</span>
+                                  <Plus className="w-5 h-5 mb-1" />
+                                  <span className="text-[10px] font-medium">เพิ่มรูป {idx + 1}</span>
                                 </>
                               )}
                               <input type="file" accept="image/*" onChange={(e) => handlePhotoUpload(e, idx)} className="hidden" />
@@ -2123,22 +2423,22 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                     </div>
                   </div>
 
-                  <form onSubmit={handleSaveProfile} className="bg-[#121721] border border-slate-800 rounded-2xl p-4 space-y-4">
-                    <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">แก้ไขข้อมูลส่วนตัว</h3>
+                  <form onSubmit={handleSaveProfile} className="bg-white border border-neutral-200/80 rounded-2xl p-5 space-y-4">
+                    <h3 className="text-xs font-semibold text-neutral-900">แก้ไขข้อมูลส่วนตัว</h3>
 
                     <div className="grid grid-cols-3 gap-3">
                       <div className="col-span-2">
-                        <label className="text-xs text-slate-400 font-medium block mb-1">ชื่อที่แสดง (Display Name)</label>
+                        <label className="text-xs text-neutral-500 font-medium block mb-1.5">ชื่อที่แสดง</label>
                         <input
                           type="text"
                           required
                           value={displayName}
                           onChange={(e) => setDisplayName(e.target.value)}
-                          className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500 transition"
+                          className="w-full px-3.5 py-2.5 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl text-xs text-neutral-900 focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors duration-200"
                         />
                       </div>
                       <div>
-                        <label className="text-xs text-slate-400 font-medium block mb-1">อายุ</label>
+                        <label className="text-xs text-neutral-500 font-medium block mb-1.5">อายุ</label>
                         <input
                           type="number"
                           required
@@ -2146,17 +2446,17 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                           max={60}
                           value={age}
                           onChange={(e) => setAge(e.target.value)}
-                          className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white text-center focus:outline-none focus:border-emerald-500 transition"
+                          className="w-full px-3.5 py-2.5 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl text-xs text-neutral-900 text-center focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors duration-200"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="text-xs text-slate-400 font-medium block mb-1">คณะ (KU KPS)</label>
+                      <label className="text-xs text-neutral-500 font-medium block mb-1.5">คณะ (KU KPS)</label>
                       <select
                         value={faculty}
                         onChange={(e) => setFaculty(e.target.value)}
-                        className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500 transition"
+                        className="w-full px-3.5 py-2.5 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl text-xs text-neutral-900 focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors duration-200"
                       >
                         {KU_FACULTIES.map((f) => (
                           <option key={f} value={f}>{f}</option>
@@ -2166,11 +2466,11 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="text-xs text-slate-400 font-medium block mb-1">เพศของคุณ</label>
+                        <label className="text-xs text-neutral-500 font-medium block mb-1.5">เพศของคุณ</label>
                         <select
                           value={gender}
                           onChange={(e) => setGender(e.target.value)}
-                          className="w-full px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500 transition"
+                          className="w-full px-3 py-2.5 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl text-xs text-neutral-900 focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors duration-200"
                         >
                           <option value="ชาย">ชาย</option>
                           <option value="หญิง">หญิง</option>
@@ -2179,11 +2479,11 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                       </div>
 
                       <div>
-                        <label className="text-xs text-amber-400 font-medium block mb-1">อยากปัดเจอเพศไหน</label>
+                        <label className="text-xs text-neutral-500 font-medium block mb-1.5">อยากปัดเจอเพศไหน</label>
                         <select
                           value={interestedIn}
                           onChange={(e) => setInterestedIn(e.target.value)}
-                          className="w-full px-3 py-2.5 bg-slate-950 border border-amber-500/40 rounded-xl text-xs text-amber-300 font-medium focus:outline-none focus:border-amber-400 transition"
+                          className="w-full px-3 py-2.5 bg-[#F7F9F8] border border-emerald-200/80 rounded-xl text-xs text-emerald-700 font-medium focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors duration-200"
                         >
                           <option value="all">ทั้งหมด / ทุกเพศ</option>
                           <option value="ชาย">เฉพาะผู้ชาย</option>
@@ -2193,11 +2493,11 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                     </div>
 
                     <div>
-                      <label className="text-xs text-slate-400 font-medium block mb-1">ชั้นปี</label>
+                      <label className="text-xs text-neutral-500 font-medium block mb-1.5">ชั้นปี</label>
                       <select
                         value={year}
                         onChange={(e) => setYear(e.target.value)}
-                        className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500 transition"
+                        className="w-full px-3.5 py-2.5 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl text-xs text-neutral-900 focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors duration-200"
                       >
                         <option value="ชั้นปีที่ 1">ชั้นปีที่ 1</option>
                         <option value="ชั้นปีที่ 2">ชั้นปีที่ 2</option>
@@ -2208,19 +2508,19 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                     </div>
 
                     <div>
-                      <label className="text-xs text-slate-400 font-medium block mb-1">ประวัติย่อ / Bio</label>
+                      <label className="text-xs text-neutral-500 font-medium block mb-1.5">ประวัติย่อ / Bio</label>
                       <textarea
                         rows={3}
                         value={bio}
                         onChange={(e) => setBio(e.target.value)}
-                        className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500 transition resize-none"
+                        className="w-full px-3.5 py-2.5 bg-[#F7F9F8] border border-neutral-200/80 rounded-xl text-xs text-neutral-900 focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors duration-200 resize-none"
                       />
                     </div>
 
                     <button
                       type="submit"
                       disabled={saving}
-                      className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-emerald-500/15 disabled:opacity-50"
+                      className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl active:scale-[0.97] transition-all duration-150 disabled:opacity-50"
                     >
                       {saving ? 'กำลังบันทึก...' : 'บันทึกการเปลี่ยนแปลง'}
                     </button>
@@ -2228,17 +2528,17 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
 
                   {/* รายการบล็อกผู้ใช้งาน */}
                   {blockedUserIds.length > 0 && (
-                    <div className="bg-[#121721] border border-slate-800 rounded-2xl p-4 space-y-3">
-                      <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
-                        <ShieldAlert className="w-4 h-4 text-rose-400" /> รายการที่บล็อก ({blockedUserIds.length})
+                    <div className="bg-white border border-neutral-200/80 rounded-2xl p-5 space-y-3">
+                      <h3 className="text-xs font-semibold text-neutral-900 flex items-center gap-2">
+                        <ShieldAlert className="w-4 h-4 text-rose-500" /> รายการที่บล็อก ({blockedUserIds.length})
                       </h3>
-                      <div className="space-y-2">
+                      <div className="divide-y divide-neutral-200/70">
                         {blockedUserIds.map((blockedId) => (
-                          <div key={blockedId} className="flex justify-between items-center bg-slate-950 p-2.5 rounded-xl border border-slate-800 text-xs">
-                            <span className="text-slate-400 font-mono text-[11px] truncate max-w-[200px]">ID: {blockedId}</span>
+                          <div key={blockedId} className="flex justify-between items-center py-2.5 first:pt-0 last:pb-0 text-xs">
+                            <span className="text-neutral-500 font-mono text-[11px] truncate max-w-[200px]">ID: {blockedId}</span>
                             <button
                               onClick={() => handleUnblockUser(blockedId)}
-                              className="text-[11px] text-amber-400 hover:text-amber-300 font-bold px-2 py-1 bg-amber-500/10 rounded-lg border border-amber-500/20"
+                              className="text-[11px] text-neutral-700 hover:text-neutral-900 font-medium px-2.5 py-1 bg-[#F7F9F8] hover:bg-neutral-100 rounded-lg border border-neutral-200/80 active:scale-[0.97] transition-all duration-150"
                             >
                               ปลดบล็อก
                             </button>
@@ -2248,38 +2548,48 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={onOpenPublicChat}
-                    className="w-full py-3 bg-[#121721] border border-amber-500/40 text-amber-400 font-bold text-xs rounded-2xl flex items-center justify-center gap-2 hover:bg-amber-500/10 active:scale-95 transition shadow-lg shadow-amber-500/5"
-                  >
-                    <MessageSquare className="w-4 h-4 text-amber-400" /> 
-                    ห้องพูดคุยสาธารณะ & ข้อเสนอแนะ 💬
-                  </button>
+                  <div className="space-y-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={onOpenPublicChat}
+                      className="w-full py-3 bg-white border border-neutral-200/80 text-neutral-700 hover:bg-neutral-50 hover:text-neutral-900 font-medium text-xs rounded-2xl flex items-center justify-center gap-2 active:scale-[0.97] transition-all duration-150"
+                    >
+                      <MessageSquare className="w-4 h-4 text-emerald-600" /> 
+                      ห้องพูดคุยสาธารณะ & ข้อเสนอแนะ
+                    </button>
 
-                  <button
-                    onClick={() => supabase.auth.signOut()}
-                    className="w-full py-3 bg-[#121721] border border-slate-800 text-rose-400 font-bold text-xs rounded-2xl flex items-center justify-center gap-2 hover:bg-rose-500/10 transition"
-                  >
-                    <LogOut className="w-4 h-4" /> ออกจากระบบ
-                  </button>
+                    <button
+                      onClick={() => supabase.auth.signOut()}
+                      className="w-full py-3 bg-white border border-neutral-200/80 text-neutral-700 hover:bg-neutral-50 font-medium text-xs rounded-2xl flex items-center justify-center gap-2 active:scale-[0.97] transition-all duration-150"
+                    >
+                      <LogOut className="w-4 h-4" /> ออกจากระบบ
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleDeleteAccount}
+                      className="w-full py-2.5 text-rose-600 hover:bg-rose-50 font-medium text-xs rounded-2xl flex items-center justify-center gap-1.5 active:scale-[0.97] transition-all duration-150"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> ลบบัญชีและข้อมูลถาวร
+                    </button>
+                  </div>
                 </div>
               )}
 
             </div>
 
             {/* Bottom Nav */}
-            <nav className="h-16 bg-[#0b0e14] border-t border-slate-900 grid grid-cols-3 items-center text-xs shrink-0">
-              <button onClick={() => setTab('discover')} className={`flex flex-col items-center gap-1 ${tab === 'discover' ? 'text-emerald-400 font-bold' : 'text-slate-500'}`}>
+            <nav className="h-16 bg-white border-t border-neutral-200/80 grid grid-cols-3 items-center text-xs shrink-0">
+              <button onClick={() => setTab('discover')} className={`flex flex-col items-center gap-1 py-1 active:scale-[0.97] transition-all duration-200 ${tab === 'discover' ? 'text-emerald-600 font-semibold' : 'text-neutral-400 hover:text-neutral-600'}`}>
                 <PeanutIcon monochrome className="w-5 h-5" />
                 <span className="text-[10px]">ค้นหา</span>
               </button>
               
-              <button onClick={() => setTab('matches')} className={`flex flex-col items-center gap-1 relative ${tab === 'matches' ? 'text-emerald-400 font-bold' : 'text-slate-500'}`}>
+              <button onClick={() => setTab('matches')} className={`flex flex-col items-center gap-1 py-1 relative active:scale-[0.97] transition-all duration-200 ${tab === 'matches' ? 'text-emerald-600 font-semibold' : 'text-neutral-400 hover:text-neutral-600'}`}>
                 <div className="relative">
                   <MessageSquare className="w-5 h-5" />
                   {totalUnreadCount > 0 && (
-                    <span className="absolute -top-1.5 -right-2 bg-amber-400 text-slate-950 font-black text-[9px] w-4 h-4 rounded-full flex items-center justify-center border border-slate-950 animate-bounce">
+                    <span className="absolute -top-1.5 -right-2 bg-emerald-600 text-white font-semibold text-[9px] w-4 h-4 rounded-full flex items-center justify-center border border-white">
                       {totalUnreadCount}
                     </span>
                   )}
@@ -2287,7 +2597,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                 <span className="text-[10px]">แชทคู่ Match</span>
               </button>
 
-              <button onClick={() => setTab('profile')} className={`flex flex-col items-center gap-1 ${tab === 'profile' ? 'text-emerald-400 font-bold' : 'text-slate-500'}`}>
+              <button onClick={() => setTab('profile')} className={`flex flex-col items-center gap-1 py-1 active:scale-[0.97] transition-all duration-200 ${tab === 'profile' ? 'text-emerald-600 font-semibold' : 'text-neutral-400 hover:text-neutral-600'}`}>
                 <User className="w-5 h-5" />
                 <span className="text-[10px]">โปรไฟล์</span>
               </button>
