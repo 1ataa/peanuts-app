@@ -40,13 +40,19 @@ export default function PeanutsMain({
   const [isRefreshingDiscover, setIsRefreshingDiscover] = useState(false);
   const [isRefreshingMatches, setIsRefreshingMatches] = useState(false);
 
-  // Swipe Animation & Touch Drag State
+  // Swipe Animation & Zero-Rerender Touch Drag Refs
   const [swipeDirection, setSwipeDirection] = useState<'like' | 'pass' | 'superlike' | 'rewind' | null>(null);
   const [isAnimating, setIsAnimating] = useState(false);
-  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const likeBadgeRef = useRef<HTMLDivElement | null>(null);
+  const nopeBadgeRef = useRef<HTMLDivElement | null>(null);
+  const dragOffsetXRef = useRef(0);
+  const dragStartTimeRef = useRef(0);
   const touchStartXRef = useRef<number | null>(null);
   const touchStartYRef = useRef<number | null>(null);
+  const swipeLockedAxisRef = useRef<'x' | 'y' | null>(null);
   const isDraggingRef = useRef(false);
+  const didDragRef = useRef(false);
   const [infoToast, setInfoToast] = useState<string | null>(null);
   const showInfoToast = (msg: string) => {
     setInfoToast(msg);
@@ -1017,7 +1023,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     setHistoryStack((prev) => [...prev, currentIndex]);
     setCurrentIndex((prev) => prev + 1);
     setCardPhotoIndex(0);
-    setDragOffsetX(0);
+    resetCardStylesImmediate();
     if (isMutual) fetchMatches();
   };
 
@@ -1040,7 +1046,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
       setHistoryStack((prev) => [...prev, currentIndex]);
       setCurrentIndex((prev) => prev + 1);
       setCardPhotoIndex(0);
-      setDragOffsetX(0);
+      resetCardStylesImmediate();
     });
   };
 
@@ -1061,7 +1067,7 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     setHistoryStack((prev) => prev.slice(0, -1));
     setCurrentIndex(lastIndex);
     setCardPhotoIndex(0);
-    setDragOffsetX(0);
+    resetCardStylesImmediate();
     setSwipeDirection('rewind');
     setTimeout(() => setSwipeDirection(null), 250);
   };
@@ -1078,33 +1084,131 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     await fetchDiscoverProfiles(interestedIn);
   };
 
-  // Touch Swipe Gesture handlers for mobile Discover card
+  // GPU-accelerated zero-rerender Touch Swipe Gesture handlers
+  const resetCardStylesImmediate = () => {
+    if (cardRef.current) {
+      cardRef.current.style.transition = 'none';
+      cardRef.current.style.transform = 'translate3d(0px, 0px, 0px) rotate(0deg)';
+      cardRef.current.style.opacity = '1';
+    }
+    if (likeBadgeRef.current) likeBadgeRef.current.style.opacity = '0';
+    if (nopeBadgeRef.current) nopeBadgeRef.current.style.opacity = '0';
+    dragOffsetXRef.current = 0;
+  };
+
   const handleCardTouchStart = (e: React.TouchEvent) => {
-    if (isAnimating) return;
+    if (isAnimating || e.touches.length !== 1) return;
     touchStartXRef.current = e.touches[0].clientX;
     touchStartYRef.current = e.touches[0].clientY;
+    dragStartTimeRef.current = performance.now();
+    dragOffsetXRef.current = 0;
+    swipeLockedAxisRef.current = null;
     isDraggingRef.current = true;
+    didDragRef.current = false;
+    if (cardRef.current) {
+      cardRef.current.style.transition = 'none';
+    }
   };
+
   const handleCardTouchMove = (e: React.TouchEvent) => {
     if (!isDraggingRef.current || touchStartXRef.current === null || touchStartYRef.current === null) return;
     const dx = e.touches[0].clientX - touchStartXRef.current;
     const dy = e.touches[0].clientY - touchStartYRef.current;
-    if (Math.abs(dx) > Math.abs(dy)) {
-      setDragOffsetX(dx);
+
+    if (!swipeLockedAxisRef.current) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      swipeLockedAxisRef.current = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    }
+
+    if (swipeLockedAxisRef.current !== 'x') return;
+
+    didDragRef.current = true;
+    dragOffsetXRef.current = dx;
+
+    if (cardRef.current) {
+      const rotate = Math.max(-14, Math.min(14, dx * 0.04));
+      cardRef.current.style.transform = `translate3d(${dx}px, 0px, 0px) rotate(${rotate}deg)`;
+    }
+
+    const progress = Math.min(1, Math.max(0, (Math.abs(dx) - 18) / 72));
+    if (likeBadgeRef.current) {
+      likeBadgeRef.current.style.opacity = dx > 0 ? String(progress) : '0';
+    }
+    if (nopeBadgeRef.current) {
+      nopeBadgeRef.current.style.opacity = dx < 0 ? String(progress) : '0';
     }
   };
+
   const handleCardTouchEnd = () => {
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
     touchStartXRef.current = null;
     touchStartYRef.current = null;
 
-    if (dragOffsetX > 90) {
-      onLikeClick(false);
-    } else if (dragOffsetX < -90) {
-      onPassClick();
+    const dx = dragOffsetXRef.current;
+    const dt = Math.max(1, performance.now() - dragStartTimeRef.current);
+    const velocity = dx / dt; // px/ms
+
+    const shouldLike = swipeLockedAxisRef.current === 'x' && (dx > 85 || (dx > 40 && velocity > 0.45));
+    const shouldPass = swipeLockedAxisRef.current === 'x' && (dx < -85 || (dx < -40 && velocity < -0.45));
+    swipeLockedAxisRef.current = null;
+
+    if (shouldLike || shouldPass) {
+      const dir = shouldLike ? 'like' : 'pass';
+      setIsAnimating(true);
+
+      if (cardRef.current) {
+        const endX = shouldLike ? '125%' : '-125%';
+        const endRot = shouldLike ? '14deg' : '-14deg';
+        cardRef.current.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out';
+        cardRef.current.style.transform = `translate3d(${endX}, 0px, 0px) rotate(${endRot})`;
+        cardRef.current.style.opacity = '0';
+      }
+      if (likeBadgeRef.current) likeBadgeRef.current.style.opacity = shouldLike ? '1' : '0';
+      if (nopeBadgeRef.current) nopeBadgeRef.current.style.opacity = shouldPass ? '1' : '0';
+
+      setTimeout(async () => {
+        if (dir === 'like') {
+          await handleLike(false);
+        } else {
+          const targetUser = profiles[currentIndex];
+          if (targetUser) {
+            addLocalPassedId(targetUser.id);
+            try {
+              await supabase.from('passes').insert({
+                user_id: session.user.id,
+                passed_user_id: targetUser.id
+              });
+            } catch {}
+          }
+          setHistoryStack((prev) => [...prev, currentIndex]);
+          setCurrentIndex((prev) => prev + 1);
+          setCardPhotoIndex(0);
+        }
+        resetCardStylesImmediate();
+        setIsAnimating(false);
+      }, 230);
     } else {
-      setDragOffsetX(0);
+      // Smooth spring back to center
+      if (cardRef.current) {
+        cardRef.current.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+        cardRef.current.style.transform = 'translate3d(0px, 0px, 0px) rotate(0deg)';
+      }
+      if (likeBadgeRef.current) {
+        likeBadgeRef.current.style.transition = 'opacity 180ms ease-out';
+        likeBadgeRef.current.style.opacity = '0';
+      }
+      if (nopeBadgeRef.current) {
+        nopeBadgeRef.current.style.transition = 'opacity 180ms ease-out';
+        nopeBadgeRef.current.style.opacity = '0';
+      }
+      dragOffsetXRef.current = 0;
+    }
+
+    if (didDragRef.current) {
+      setTimeout(() => {
+        didDragRef.current = false;
+      }, 60);
     }
   };
 
@@ -2059,18 +2163,12 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                   ) : profiles.length > 0 && currentIndex < profiles.length ? (
                     <div className="flex-1 my-2 bg-white border border-neutral-200/80 rounded-[28px] overflow-hidden flex flex-col relative min-h-0 animate-fade-up">
                       <div
+                        ref={cardRef}
                         onTouchStart={handleCardTouchStart}
                         onTouchMove={handleCardTouchMove}
                         onTouchEnd={handleCardTouchEnd}
-                        style={
-                          !swipeDirection && dragOffsetX !== 0
-                            ? {
-                                transform: `translateX(${dragOffsetX}px) rotate(${dragOffsetX * 0.04}deg)`,
-                                transition: 'none'
-                              }
-                            : undefined
-                        }
-                        className={`flex-1 bg-neutral-100 relative group min-h-0 touch-pan-y transition-all duration-300 ease-out transform ${
+                        onTouchCancel={handleCardTouchEnd}
+                        className={`flex-1 bg-neutral-100 relative group min-h-0 touch-pan-y select-none will-change-transform transition-all duration-300 ease-out transform ${
                           swipeDirection === 'like' ? 'translate-x-[120%] rotate-12 opacity-0' :
                           swipeDirection === 'pass' ? '-translate-x-[120%] -rotate-12 opacity-0' :
                           swipeDirection === 'superlike' ? '-translate-y-[120%] scale-95 opacity-0' :
@@ -2106,16 +2204,20 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                                 )}
                               </div>
 
-                              {(swipeDirection === 'like' || dragOffsetX > 45) && (
-                                <div className="absolute top-8 left-6 z-30 border-2 border-emerald-600 text-emerald-700 text-lg font-semibold px-4 py-1 rounded-xl -rotate-6 uppercase tracking-wider bg-white/90 animate-fade-in">
-                                  LIKE
-                                </div>
-                              )}
-                              {(swipeDirection === 'pass' || dragOffsetX < -45) && (
-                                <div className="absolute top-8 right-6 z-30 border-2 border-rose-500 text-rose-600 text-lg font-semibold px-4 py-1 rounded-xl rotate-6 uppercase tracking-wider bg-white/90 animate-fade-in">
-                                  NOPE
-                                </div>
-                              )}
+                              <div
+                                ref={likeBadgeRef}
+                                style={{ opacity: swipeDirection === 'like' ? 1 : 0 }}
+                                className="absolute top-8 left-6 z-30 border-2 border-emerald-600 text-emerald-700 text-lg font-semibold px-4 py-1 rounded-xl -rotate-6 uppercase tracking-wider bg-white/90 pointer-events-none"
+                              >
+                                LIKE
+                              </div>
+                              <div
+                                ref={nopeBadgeRef}
+                                style={{ opacity: swipeDirection === 'pass' ? 1 : 0 }}
+                                className="absolute top-8 right-6 z-30 border-2 border-rose-500 text-rose-600 text-lg font-semibold px-4 py-1 rounded-xl rotate-6 uppercase tracking-wider bg-white/90 pointer-events-none"
+                              >
+                                NOPE
+                              </div>
                               {swipeDirection === 'superlike' && (
                                 <div className="absolute bottom-28 inset-x-0 mx-auto w-max z-30 border-2 border-emerald-600 text-emerald-700 text-lg font-semibold px-5 py-1 rounded-xl uppercase tracking-wider bg-white/90 animate-fade-in">
                                   SUPER LIKE
@@ -2145,7 +2247,10 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                         })()}
 
                         <div 
-                          onClick={() => handleOpenProfileDetail(profiles[currentIndex])} 
+                          onClick={() => {
+                            if (didDragRef.current) return;
+                            handleOpenProfileDetail(profiles[currentIndex]);
+                          }} 
                           className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/70 via-black/35 to-transparent p-5 pb-4 cursor-pointer space-y-1 z-20 hover:opacity-95 transition-opacity duration-200"
                         >
                           <h2 className="text-xl font-semibold tracking-tight text-white flex items-center gap-2 flex-wrap">
