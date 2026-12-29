@@ -54,6 +54,7 @@ export default function PeanutsMain({
   const isDraggingRef = useRef(false);
   const didDragRef = useRef(false);
   const [infoToast, setInfoToast] = useState<string | null>(null);
+  const [brokenPhotos, setBrokenPhotos] = useState<Record<string, boolean>>({});
   const showInfoToast = (msg: string) => {
     setInfoToast(msg);
     setTimeout(() => setInfoToast(null), 2600);
@@ -982,11 +983,36 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     if (isAnimating || currentIndex >= profiles.length) return;
     setIsAnimating(true);
     setSwipeDirection(dir);
+
+    if (cardRef.current) {
+      const el = cardRef.current;
+      el.style.transition = 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease-out';
+      if (dir === 'like') {
+        el.style.transform = 'translate3d(130%, 24px, 0) rotate(16deg)';
+        el.style.opacity = '0';
+      } else if (dir === 'pass') {
+        el.style.transform = 'translate3d(-130%, 24px, 0) rotate(-16deg)';
+        el.style.opacity = '0';
+      } else {
+        el.style.transform = 'translate3d(0, -110%, 0) scale(0.95)';
+        el.style.opacity = '0';
+      }
+    }
+    if (likeBadgeRef.current) {
+      likeBadgeRef.current.style.transition = 'opacity 140ms ease-out';
+      likeBadgeRef.current.style.opacity = dir === 'like' ? '1' : '0';
+    }
+    if (nopeBadgeRef.current) {
+      nopeBadgeRef.current.style.transition = 'opacity 140ms ease-out';
+      nopeBadgeRef.current.style.opacity = dir === 'pass' ? '1' : '0';
+    }
+
     setTimeout(() => {
       action();
+      resetCardStylesImmediate();
       setSwipeDirection(null);
       setIsAnimating(false);
-    }, 220);
+    }, 260);
   };
 
   const handleLike = async (isSuperLike = false) => {
@@ -1087,12 +1113,19 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
   // GPU-accelerated zero-rerender Touch Swipe Gesture handlers
   const resetCardStylesImmediate = () => {
     if (cardRef.current) {
-      cardRef.current.style.transition = 'none';
-      cardRef.current.style.transform = 'translate3d(0px, 0px, 0px) rotate(0deg)';
-      cardRef.current.style.opacity = '1';
+      // Clear inline styles completely so CSS classes never get overridden
+      cardRef.current.style.transition = '';
+      cardRef.current.style.transform = '';
+      cardRef.current.style.opacity = '';
     }
-    if (likeBadgeRef.current) likeBadgeRef.current.style.opacity = '0';
-    if (nopeBadgeRef.current) nopeBadgeRef.current.style.opacity = '0';
+    if (likeBadgeRef.current) {
+      likeBadgeRef.current.style.transition = '';
+      likeBadgeRef.current.style.opacity = '0';
+    }
+    if (nopeBadgeRef.current) {
+      nopeBadgeRef.current.style.transition = '';
+      nopeBadgeRef.current.style.opacity = '0';
+    }
     dragOffsetXRef.current = 0;
   };
 
@@ -1105,9 +1138,9 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     swipeLockedAxisRef.current = null;
     isDraggingRef.current = true;
     didDragRef.current = false;
-    if (cardRef.current) {
-      cardRef.current.style.transition = 'none';
-    }
+    if (cardRef.current) cardRef.current.style.transition = 'none';
+    if (likeBadgeRef.current) likeBadgeRef.current.style.transition = 'none';
+    if (nopeBadgeRef.current) nopeBadgeRef.current.style.transition = 'none';
   };
 
   const handleCardTouchMove = (e: React.TouchEvent) => {
@@ -1126,11 +1159,12 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     dragOffsetXRef.current = dx;
 
     if (cardRef.current) {
-      const rotate = Math.max(-14, Math.min(14, dx * 0.04));
-      cardRef.current.style.transform = `translate3d(${dx}px, 0px, 0px) rotate(${rotate}deg)`;
+      const rotate = Math.max(-16, Math.min(16, dx * 0.055));
+      const followY = Math.max(-28, Math.min(36, dy * 0.14));
+      cardRef.current.style.transform = `translate3d(${dx}px, ${followY}px, 0px) rotate(${rotate}deg)`;
     }
 
-    const progress = Math.min(1, Math.max(0, (Math.abs(dx) - 18) / 72));
+    const progress = Math.min(1, Math.max(0, (Math.abs(dx) - 14) / 68));
     if (likeBadgeRef.current) {
       likeBadgeRef.current.style.opacity = dx > 0 ? String(progress) : '0';
     }
@@ -1149,8 +1183,8 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
     const dt = Math.max(1, performance.now() - dragStartTimeRef.current);
     const velocity = dx / dt; // px/ms
 
-    const shouldLike = swipeLockedAxisRef.current === 'x' && (dx > 85 || (dx > 40 && velocity > 0.45));
-    const shouldPass = swipeLockedAxisRef.current === 'x' && (dx < -85 || (dx < -40 && velocity < -0.45));
+    const shouldLike = swipeLockedAxisRef.current === 'x' && (dx > 85 || (dx > 36 && velocity > 0.4));
+    const shouldPass = swipeLockedAxisRef.current === 'x' && (dx < -85 || (dx < -36 && velocity < -0.4));
     swipeLockedAxisRef.current = null;
 
     if (shouldLike || shouldPass) {
@@ -1158,14 +1192,20 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
       setIsAnimating(true);
 
       if (cardRef.current) {
-        const endX = shouldLike ? '125%' : '-125%';
-        const endRot = shouldLike ? '14deg' : '-14deg';
-        cardRef.current.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out';
-        cardRef.current.style.transform = `translate3d(${endX}, 0px, 0px) rotate(${endRot})`;
+        const endX = shouldLike ? '130%' : '-130%';
+        const endRot = shouldLike ? '16deg' : '-16deg';
+        cardRef.current.style.transition = 'transform 250ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out';
+        cardRef.current.style.transform = `translate3d(${endX}, 28px, 0px) rotate(${endRot})`;
         cardRef.current.style.opacity = '0';
       }
-      if (likeBadgeRef.current) likeBadgeRef.current.style.opacity = shouldLike ? '1' : '0';
-      if (nopeBadgeRef.current) nopeBadgeRef.current.style.opacity = shouldPass ? '1' : '0';
+      if (likeBadgeRef.current) {
+        likeBadgeRef.current.style.transition = 'opacity 140ms ease-out';
+        likeBadgeRef.current.style.opacity = shouldLike ? '1' : '0';
+      }
+      if (nopeBadgeRef.current) {
+        nopeBadgeRef.current.style.transition = 'opacity 140ms ease-out';
+        nopeBadgeRef.current.style.opacity = shouldPass ? '1' : '0';
+      }
 
       setTimeout(async () => {
         if (dir === 'like') {
@@ -1187,11 +1227,11 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
         }
         resetCardStylesImmediate();
         setIsAnimating(false);
-      }, 230);
+      }, 240);
     } else {
-      // Smooth spring back to center
+      // Smooth physical spring back to center
       if (cardRef.current) {
-        cardRef.current.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+        cardRef.current.style.transition = 'transform 280ms cubic-bezier(0.34, 1.4, 0.64, 1)';
         cardRef.current.style.transform = 'translate3d(0px, 0px, 0px) rotate(0deg)';
       }
       if (likeBadgeRef.current) {
@@ -1203,6 +1243,11 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
         nopeBadgeRef.current.style.opacity = '0';
       }
       dragOffsetXRef.current = 0;
+      setTimeout(() => {
+        if (!isDraggingRef.current && !isAnimating) {
+          resetCardStylesImmediate();
+        }
+      }, 290);
     }
 
     if (didDragRef.current) {
@@ -2168,10 +2213,8 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                         onTouchMove={handleCardTouchMove}
                         onTouchEnd={handleCardTouchEnd}
                         onTouchCancel={handleCardTouchEnd}
-                        className={`flex-1 bg-neutral-100 relative group min-h-0 touch-pan-y select-none will-change-transform transition-all duration-300 ease-out transform ${
-                          swipeDirection === 'like' ? 'translate-x-[120%] rotate-12 opacity-0' :
-                          swipeDirection === 'pass' ? '-translate-x-[120%] -rotate-12 opacity-0' :
-                          swipeDirection === 'superlike' ? '-translate-y-[120%] scale-95 opacity-0' :
+                        style={{ transformOrigin: '50% 85%' }}
+                        className={`flex-1 bg-neutral-100 relative group min-h-0 touch-pan-y select-none will-change-transform ${
                           swipeDirection === 'rewind' ? 'animate-fade-up' : ''
                         }`}
                       >
@@ -2183,11 +2226,18 @@ const sendPushToDevice = async (targetUserId: string, title: string, messageText
                           return (
                             <>
                               <div className="absolute inset-0">
-                                {activePhoto ? (
-                                  <img src={activePhoto} alt="Profile" className="w-full h-full object-cover" />
+                                {activePhoto && !brokenPhotos[activePhoto] ? (
+                                  <img
+                                    src={activePhoto}
+                                    alt=""
+                                    draggable={false}
+                                    onError={() => setBrokenPhotos((prev) => ({ ...prev, [activePhoto]: true }))}
+                                    className="w-full h-full object-cover pointer-events-none"
+                                  />
                                 ) : (
-                                  <div className="w-full h-full flex items-center justify-center bg-neutral-100">
-                                    <User className="w-20 h-20 text-neutral-300" />
+                                  <div className="w-full h-full flex flex-col items-center justify-center bg-neutral-100 gap-2">
+                                    <User className="w-16 h-16 text-neutral-300" />
+                                    <span className="text-[11px] text-neutral-400">ไม่สามารถโหลดรูปภาพได้</span>
                                   </div>
                                 )}
                               </div>
